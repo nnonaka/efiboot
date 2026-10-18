@@ -48,109 +48,7 @@
 #error FreeBSD boot support is amd64 only
 #endif
 
-/* sys/amd64/include/vmparam.h */
-#define FBSD_KERNBASE		0xffffffff80000000ULL
-#define FBSD_KERNLOAD		0x200000ULL	/* KERNBASE + NBPDR */
-
-/* sys/sys/linker.h */
-#define MODINFO_END		0x0000
-#define MODINFO_NAME		0x0001
-#define MODINFO_TYPE		0x0002
-#define MODINFO_ADDR		0x0003
-#define MODINFO_SIZE		0x0004
-#define MODINFO_METADATA	0x8000
-
-#define MODINFOMD_SSYM		0x0003
-#define MODINFOMD_ESYM		0x0004
-#define MODINFOMD_ENVP		0x0006
-#define MODINFOMD_HOWTO		0x0007
-#define MODINFOMD_KERNEND	0x0008
-#define MODINFOMD_FW_HANDLE	0x000c
-
-/* sys/x86/include/metadata.h */
-#define MODINFOMD_EFI_MAP	0x1004
-#define MODINFOMD_EFI_FB	0x1005
-#define MODINFOMD_MODULEP	0x1006
-#define MODINFOMD_EFI_ARCH	0x1008
-
-/* sys/sys/reboot.h, the bits boot_parse_cmdline() would set */
-#define FBSD_RB_ASKNAME		0x001
-#define FBSD_RB_SINGLE		0x002
-#define FBSD_RB_NOSYNC		0x004
-#define FBSD_RB_HALT		0x008
-#define FBSD_RB_DFLTROOT	0x020
-#define FBSD_RB_KDB		0x040
-#define FBSD_RB_VERBOSE		0x800
-#define FBSD_RB_SERIAL		0x1000
-#define FBSD_RB_CDROM		0x2000
-#define FBSD_RB_GDB		0x8000
-#define FBSD_RB_MUTE		0x10000
-#define FBSD_RB_PAUSE		0x100000
-#define FBSD_RB_DUAL		0x40000000
-
-/* amd64 page table bits (sys/amd64/include/pmap.h) */
-#define PG_V			0x001
-#define PG_RW			0x002
-#define PG_PS			0x080
-
-#define FBSD_NPTEPG		512	/* entries per page table page */
-#define FBSD_NBPDR		(2 * 1024 * 1024)	/* 2MiB page */
-
-#define PAGE_MASK4K		(EFI_PAGE_SIZE - 1)
-#define MD_ALIGN(x)		(((x) + PAGE_MASK4K) & ~(uint64_t)PAGE_MASK4K)
-#define MOD_ALIGN(x)		(((x) + 7) & ~(uint64_t)7)
-
-struct fbsd_efi_fb {			/* struct efi_fb */
-	uint64_t	fb_addr;
-	uint64_t	fb_size;
-	uint32_t	fb_height;
-	uint32_t	fb_width;
-	uint32_t	fb_stride;
-	uint32_t	fb_mask_red;
-	uint32_t	fb_mask_green;
-	uint32_t	fb_mask_blue;
-	uint32_t	fb_mask_reserved;
-};
-
-struct fbsd_efi_map_header {		/* struct efi_map_header */
-	uint64_t	memory_size;
-	uint64_t	descriptor_size;
-	uint32_t	descriptor_version;
-};
-#define EFISZ		((sizeof(struct fbsd_efi_map_header) + 0xf) & ~0xfUL)
-
-/*
- * One metadata item, in the order they are emitted.  The payload is kept in
- * loader memory until the blob is written out after ExitBootServices.
- */
-struct fbsd_md {
-	uint32_t	md_type;
-	uint32_t	md_size;
-	const void	*md_data;
-};
-#define MAXMD		12
-
-struct fbsd_kernel {
-	/* loader space */
-	uint64_t	kstart;		/* first PT_LOAD */
-	uint64_t	kend;		/* end of image, incl. bss */
-	uint64_t	ssym, esym;	/* symbol blob, 0 if none */
-	uint64_t	envp;
-	uint64_t	modulep;
-	uint64_t	kernend;
-	/* physical */
-	uint64_t	kernphys;	/* where kstart really is */
-	uint64_t	offset;		/* kernphys - kstart */
-	uint64_t	entry;		/* ELF entry (virtual) */
-	size_t		allocsz;
-	const char	*name;
-	const char	*args;
-	int		howto;
-	struct fbsd_md	md[MAXMD];
-	int		nmd;
-};
-
-static void *
+void *
 fbsd_phys(struct fbsd_kernel *k, uint64_t loaderaddr)
 {
 	return (void *)(uintptr_t)(loaderaddr + k->offset);
@@ -491,6 +389,18 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 
 	out = fbsd_phys(k, addr);
 
+	/* Whatever /boot/loader.conf asked for. */
+	{
+		const char *conf;
+		size_t conflen;
+
+		conf = fbsd_conf_env_get(&conflen);
+		if (conflen != 0) {
+			memcpy(out, conf, conflen);
+			out += conflen;
+		}
+	}
+
 #ifdef EFIBOOT_ZFS
 	/*
 	 * Booted from ZFS: tell the kernel which dataset to mount, unless the
@@ -510,9 +420,7 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 			memcpy(out, rootfs, len);
 			out += len;
 			*out++ = '\0';
-			printf("boot: root on %s"
-			    " (the kernel needs zfs.ko to mount it)\n",
-			    rootfs);
+			printf("boot: root on %s\n", rootfs);
 		}
 	}
 #endif
@@ -552,6 +460,8 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 			continue;
 		if (eq == word + len || eq == word || *word == '-')
 			continue;
+		if (len > 7 && strncmp(word, "module=", 7) == 0)
+			continue;	/* handled by fbsd_modules_load() */
 
 		memcpy(out, word, len);
 		out += len;
@@ -613,6 +523,27 @@ fbsd_copymodules(struct fbsd_kernel *k, uint64_t addr, bool write)
 			memcpy(p, k->md[i].md_data, k->md[i].md_size);
 		}
 		addr += MOD_ALIGN(k->md[i].md_size);
+	}
+
+	for (i = 0; i < k->nmod; i++) {
+		const struct fbsd_module *m = &k->mod[i];
+
+		PUTSTR(MODINFO_NAME, m->path);
+		PUTSTR(MODINFO_TYPE, "elf obj module");
+		PUT64VAR(MODINFO_ADDR, m->addr);
+		PUT64VAR(MODINFO_SIZE, m->size);
+
+		PUT32(MODINFO_METADATA | MODINFOMD_ELFHDR);
+		PUT32(sizeof(m->ehdr));
+		if (write)
+			memcpy(fbsd_phys(k, addr), &m->ehdr, sizeof(m->ehdr));
+		addr += MOD_ALIGN(sizeof(m->ehdr));
+
+		PUT32(MODINFO_METADATA | MODINFOMD_SHDR);
+		PUT32(m->shdrsz);
+		if (write)
+			memcpy(fbsd_phys(k, addr), m->shdr, m->shdrsz);
+		addr += MOD_ALIGN(m->shdrsz);
 	}
 
 	PUT32(MODINFO_END);
@@ -712,6 +643,14 @@ exec_freebsd(const char *fname, const char *args)
 	close(fd);
 	k.entry = eh.e_entry;
 
+#ifdef EFIBOOT_ZFS
+	k.zfsroot = efi_zfs_rootfs() != NULL;
+#endif
+	(void)fbsd_conf_load(&k);
+	error = fbsd_modules_load(&k);
+	if (error != 0)
+		return error;
+
 	/* Environment, then the metadata blob, each page aligned. */
 	envp = MD_ALIGN(k.kend);
 	k.envp = envp;
@@ -778,6 +717,7 @@ exec_freebsd(const char *fname, const char *args)
 	 * last and write the blob out once boot services are gone.
 	 */
 	fwhandle = (uint64_t)(uintptr_t)ST;
+	fbsd_md_add(&k, MODINFOMD_ELFHDR, sizeof(eh), &eh);
 	fbsd_md_add(&k, MODINFOMD_HOWTO, sizeof(k.howto), &k.howto);
 	fbsd_md_add(&k, MODINFOMD_ENVP, sizeof(k.envp), &k.envp);
 	if (k.ssym != 0) {

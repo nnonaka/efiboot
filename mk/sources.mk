@@ -61,6 +61,7 @@ EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
 
 # FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).
 EFIBOOT_SRCS.freebsd	= src/exec_freebsd.c src/exec_fbsd_hook.c \
+			  src/fbsd_module.c src/fbsd_conf.c \
 			  src/freebsd_tramp.S
 
 # Optional pieces, selected by the EFIBOOT_* knobs in the Makefile.

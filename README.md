@@ -248,6 +248,17 @@ boot fs0:/boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2
 Addressing follows FreeBSD: the kernel is told "loader space" addresses, for
 which `KERNBASE + addr` is a valid kernel virtual address.
 
+Modules are preloaded the way `loader.efi` does it: `/boot/loader.conf` next
+to the kernel is read, every `<name>_load="YES"` line loads
+`/boot/kernel/<name>.ko`, and the rest of the file becomes kernel
+environment. `module=/path/to/foo.ko` arguments load modules too, and a ZFS
+root pulls in `zfs.ko` even without a `loader.conf` asking for it. A module
+is a relocatable ELF object: [src/fbsd_module.c](src/fbsd_module.c) lays its
+allocatable, symbol, string and relocation sections out in memory and hands
+the kernel the section header table as `MODINFOMD_SHDR` (plus
+`MODINFOMD_ELFHDR`); `link_elf_obj` in the kernel does the relocation.
+Dependencies are not resolved — name them in order if you need more than one.
+
 Boot flags come from the arguments (`-s`, `-v`, `-d`, `-h`, ... become
 `MODINFOMD_HOWTO`), and any `name=value` argument becomes a kernel
 environment variable — efiboot has no variable store of its own, so that is
@@ -267,10 +278,11 @@ Dispatch avoids touching any vendored file: the command table lives in
 `-Dexec_netbsd=exec_netbsd_efiboot`. The hook sniffs the ELF (FreeBSD OS/ABI
 or a FreeBSD ABI note) and calls either path.
 
-Not implemented: loadable modules (`.ko`, so no ZFS root and no preloaded
-entropy), the pre-13 non-relocatable kernel layout, and the splash/font
-metadata. i386 FreeBSD kernels are not supported, hence `EFIBOOT_FREEBSD=no`
-for bootia32 (the build refuses `yes` there).
+Not implemented: module dependency resolution, `/boot/defaults/loader.conf`
+and loader.conf's shell syntax beyond plain `name="value"` lines, the pre-13
+non-relocatable kernel layout, and the splash/font metadata. i386 FreeBSD
+kernels are not supported, hence `EFIBOOT_FREEBSD=no` for bootia32 (the build
+refuses `yes` there).
 
 ### Verified with a real kernel
 
@@ -433,10 +445,27 @@ dnode and its lz4 compressed blocks — and booted. Both the explicit dataset
 and the bootfs forms work; a disk with no pool on it is reported as
 `Device not configured` rather than crashing the probe.
 
-It stops at `mountroot>` because GENERIC has ZFS as a module and this loader
-cannot preload `.ko` files yet: that is the remaining piece for an unattended
-FreeBSD-on-ZFS boot, and it is a separate feature (ELF object loading plus
-the module metadata) rather than anything missing from the reader.
+With module preloading (see the FreeBSD section) the same image boots all the
+way to a login prompt:
+
+```
+zfs:zroot (boots zroot/ROOT/default)
+Loading zfs:/boot/kernel/kernel at 0xffffffff80200000 (phys 0x77200000)
+boot: reading zfs:/boot/loader.conf
+boot: module zfs:/boot/kernel/zfs.ko at 0x2552000 (6456144 bytes)
+boot: root on zfs:zroot/ROOT/default
+...
+Trying to mount root from zfs:zroot/ROOT/default []...
+Starting syslogd.
+...
+FreeBSD/amd64 (freebsd) (ttyu0)
+
+login:
+```
+
+`loader.conf` matters for more than `zfs_load`: the image names its file
+systems by GPT label, and without the `kern.geom.label.*` tunables from that
+file `/dev/gpt/*` does not appear and `/etc/rc` aborts into single user.
 
 ## gnu-efi
 
@@ -534,9 +563,7 @@ add the files to the list in the script.
 
 ## Known limits
 
-* FreeBSD support is amd64 and kernel-only (no `.ko` preloading), so a
-  FreeBSD ZFS root reaches `mountroot>` but cannot mount itself; see those
-  sections for the details.
+* FreeBSD support is amd64 only, and module dependencies are not resolved.
 * x86 only. The `bootaa64`, `bootarm` and `bootriscv64` sources are vendored,
   but there is no `mk/<target>.mk` for them and the aarch64/arm/riscv headers
   are not vendored — adding an arch means extending
