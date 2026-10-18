@@ -558,6 +558,46 @@ fbsd_efi_fb(struct fbsd_efi_fb *fb)
  *
  *	boot /boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2
  */
+/*
+ * The value of a kernel environment variable, if the command line or
+ * loader.conf already set one.  Both are emitted ahead of anything this file
+ * adds, and the kernel takes the first of a repeated name
+ * (kern_environment.c), so "already set" means "leave it alone".  The value
+ * is not NUL terminated: it is still in the command line.
+ */
+static const char *
+fbsd_env_lookup(const struct fbsd_kernel *k, const char *name, size_t *lenp)
+{
+	const char *p, *word, *conf;
+	size_t namelen, conflen, off;
+
+	namelen = strlen(name);
+
+	for (p = k->args == NULL ? "" : k->args; *p != '\0'; ) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		word = p;
+		while (*p != '\0' && *p != ' ' && *p != '\t')
+			p++;
+		if ((size_t)(p - word) > namelen + 1 &&
+		    strncmp(word, name, namelen) == 0 &&
+		    word[namelen] == '=') {
+			*lenp = (size_t)(p - word) - namelen - 1;
+			return word + namelen + 1;
+		}
+	}
+
+	conf = fbsd_conf_env_get(&conflen);
+	for (off = 0; off < conflen; off += strlen(conf + off) + 1)
+		if (strncmp(conf + off, name, namelen) == 0 &&
+		    conf[off + namelen] == '=') {
+			*lenp = strlen(conf + off + namelen + 1);
+			return conf + off + namelen + 1;
+		}
+
+	return NULL;
+}
+
 static uint64_t
 fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 {
@@ -622,6 +662,45 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 		*out++ = '\0';
 	}
 #endif
+
+	/*
+	 * "-h" asks for the serial console, and on its own that is not enough
+	 * for a FreeBSD kernel: RB_SERIAL only raises the uart console's
+	 * priority to CN_REMOTE (dev/uart/uart_tty.c:uart_cnprobe), and the
+	 * port still has to be found -- from hw.uart.console, from the ACPI
+	 * SPCR table, or from the /boot/device.hints that this loader does not
+	 * load.  So name a port, the way loader.efi's bi_load() does when its
+	 * own console turns out to be an 8250 behind the EFI console:
+	 * comconsole_port and comconsole_speed if they are set, else COM1 and
+	 * whatever divisor the firmware left in place.
+	 */
+	if ((k->howto & FBSD_RB_SERIAL) != 0 &&
+	    fbsd_env_lookup(k, "hw.uart.console", &len) == NULL) {
+		static const char var[] = "hw.uart.console=io:";
+		static const char com1[] = "0x3f8";
+		static const char brtag[] = ",br:";
+		const char *port, *speed;
+		size_t portlen, speedlen;
+
+		port = fbsd_env_lookup(k, "comconsole_port", &portlen);
+		if (port == NULL) {
+			port = com1;
+			portlen = sizeof(com1) - 1;
+		}
+		speed = fbsd_env_lookup(k, "comconsole_speed", &speedlen);
+
+		memcpy(out, var, sizeof(var) - 1);
+		out += sizeof(var) - 1;
+		memcpy(out, port, portlen);
+		out += portlen;
+		if (speed != NULL) {
+			memcpy(out, brtag, sizeof(brtag) - 1);
+			out += sizeof(brtag) - 1;
+			memcpy(out, speed, speedlen);
+			out += speedlen;
+		}
+		*out++ = '\0';
+	}
 
 	for (p = k->args == NULL ? "" : k->args; *p != '\0'; ) {
 		while (*p == ' ' || *p == '\t')
@@ -841,6 +920,21 @@ exec_freebsd(const char *fname, const char *args)
 	k.zfsroot = efi_zfs_rootfs() != NULL;
 #endif
 	(void)fbsd_conf_load(&k);
+
+	/*
+	 * loader.efi's bi_load() turns console=comconsole into RB_SERIAL;
+	 * do the same, so a loader.conf that asks for a serial console gets
+	 * one without also having to pass -h.
+	 */
+	{
+		const char *val;
+		size_t vallen;
+
+		val = fbsd_env_lookup(&k, "console", &vallen);
+		if (val != NULL && vallen == sizeof("comconsole") - 1 &&
+		    strncmp(val, "comconsole", vallen) == 0)
+			k.howto |= FBSD_RB_SERIAL;
+	}
 	error = fbsd_modules_load(&k);
 	if (error != 0)
 		return error;

@@ -347,6 +347,30 @@ automatically from the EFI configuration table: an EFI-booted kernel has no
 BIOS area to scan, and without it the kernel panics in the APIC probe
 (`running without device atpic requires a local APIC`).
 
+`-h` also names a serial port, because on its own it would not get you a
+serial console: `RB_SERIAL` only raises the uart console's priority to
+`CN_REMOTE` (`dev/uart/uart_tty.c:uart_cnprobe`), and the port still has to be
+found — from `hw.uart.console`, from the ACPI SPCR table, or from the
+`/boot/device.hints` that this loader does not load. So `-h` adds
+`hw.uart.console=io:0x3f8`, the way `loader.efi`'s `bi_load()` does when its
+own console turns out to be an 8250 behind the EFI console; `comconsole_port`
+and `comconsole_speed`, from the command line or `loader.conf`, are used for
+the port and baud rate if set, and an explicit `hw.uart.console` is never
+overridden. Going the other way, `console=comconsole` implies `-h`, as
+`bi_load()` reads it too. So
+
+```
+boot zfs:/boot/kernel/kernel -h
+```
+
+is enough for a kernel console on COM1, and
+
+```
+boot fs0:/boot/kernel/kernel -h comconsole_port=0x2f8 comconsole_speed=115200
+```
+
+puts it on COM2 at 115200 (`hw.uart.console=io:0x2f8,br:115200`).
+
 `MODINFOMD_EFI_FB` describes the firmware's framebuffer so that `vt(4)` has a
 console (`VT(efifb): resolution 1280x800`), and the runtime regions are given
 an identity virtual map with `SetVirtualAddressMap()` after
@@ -360,8 +384,10 @@ or a FreeBSD ABI note), and calls either that path, the Linux one, or the
 vendored loader.
 
 Not implemented: module dependency resolution, `/boot/defaults/loader.conf`
-and loader.conf's shell syntax beyond plain `name="value"` lines, and the
-splash/font metadata. i386 FreeBSD kernels are not supported, hence
+and loader.conf's shell syntax beyond plain `name="value"` lines,
+`/boot/device.hints` (hence the `-h` handling above), the `boot_*` loader.conf
+flags that `boot_env_to_howto()` turns into boot flags, and the splash/font
+metadata. i386 FreeBSD kernels are not supported, hence
 `EFIBOOT_FREEBSD=no` for bootia32 (the build refuses `yes` there).
 
 ### Verified with a real kernel
