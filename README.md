@@ -331,9 +331,14 @@ make sync NETMINIX_SRC=/path/to/src        # or NETMINIX_SRC / argv
 `tools/sync-from-netminix.sh` copies the vendored subset again, preserving
 paths. It copies whole library trees (libsa, libkern, libz, libgnuefi, gnu-efi,
 libfdt) and whole header trees (`sys/sys`, `sys/ufs`, `sys/fs/{cd9660,msdosfs}`,
-the x86 `sys/arch/*/include`, `common/include`), so flipping the
+the x86 `sys/arch/{amd64,i386,x86}/include`, `common/include`), so flipping the
 `EFIBOOT_*`/`SUPPORT_*` knobs does not need another trip to the full tree. If a
 sync adds or removes source files, update `mk/sources.mk` to match.
+
+`sys/arch/xen/include` is not among them: its headers are reachable only from
+kernel sources built with `XENPV`, nothing here is, and removing all 41 of
+them leaves every object byte-identical. The `xen` entry is gone from the
+`machine`-style include links the build makes, too.
 
 `sys/{net,netinet,netinet6,altq}` are not copied at all. They used to be,
 because `sys/stand/efiboot/efiboot.h` includes `<net.h>` and the vendored

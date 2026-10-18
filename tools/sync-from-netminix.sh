@@ -63,10 +63,12 @@ copy_files() {
 	echo "  $rel ($*)"
 }
 
+# sys/arch/xen/include is not copied either: its 41 headers are reachable
+# only from kernel sources built with XENPV, and nothing here is.
 echo "== headers"
 for d in sys/sys sys/ufs sys/fs/cd9660 sys/fs/msdosfs \
     sys/arch/amd64/include sys/arch/i386/include sys/arch/x86/include \
-    sys/arch/xen/include common/include; do
+    common/include; do
 	copy_tree "$d" -name '*.h'
 done
 

@@ -292,7 +292,7 @@ $(ALL_OBJS): $(MAKEFILE_LIST)
 $(KLINKS)/.stamp:
 	$(Q)mkdir -p $(KLINKS)
 	$(Q)ln -sfn $(TOPDIR)/sys/arch/$(MACHINE_INCLUDE)/include $(KLINKS)/machine
-	$(Q)for a in amd64 i386 x86 xen; do \
+	$(Q)for a in amd64 i386 x86; do \
 		test -d $(TOPDIR)/sys/arch/$$a/include && \
 		    ln -sfn $(TOPDIR)/sys/arch/$$a/include $(KLINKS)/$$a; \
 	done
