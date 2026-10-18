@@ -1,0 +1,27 @@
+This tree's own version, which is what the loader prints as its revision:
+
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.0 (<date>)
+
+NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
+important -- it is read by sys/conf/newvers_stand.sh, which takes the last
+line whose first colon-separated field is a version number as the current
+one, so entries are appended on end and nothing follows the last one.
+
+The bootloader is NetBSD's, and it keeps its own numbering in
+sys/stand/efiboot/version -- a vendored file, not edited here.  This build
+started from
+
+	original version	2.16	(NetBSD efiboot version,v 1.33.2.1)
+
+and that file is the record of what upstream's number was at each re-vendor:
+tools/sync-from-netminix.sh copies it in, so "git log -p
+sys/stand/efiboot/version" says which upstream versions this has been built
+from.  Numbering here is separate and starts again at 1.0, since what it
+describes is this build -- the standalone Makefile, the local sources in
+src/, the systems it can boot -- and not the upstream loader.
+
+1.0:	Initial version.  Standalone build of NetBSD efiboot 2.16, with
+	FreeBSD (including pre-13 kernels and ZFS), Linux/x86-64 and MINIX
+	boot support, ext2/ext4 reading, DHCP and TFTP left to the firmware,
+	boot.cfg looked for in three places, and the "lspart", "ps-menu" and
+	"show-ps-menu" commands.

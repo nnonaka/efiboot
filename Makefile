@@ -59,7 +59,8 @@ include mk/sources.mk
 include mk/$(TARGET).mk
 
 LDSCRIPT	= $(GNUEFI)/gnuefi/elf_$(GNUEFIARCH)_efi.lds
-VERSIONFILE	= $(EFI)/version
+# This build's own version, not $(EFI)/version -- see src/version.
+VERSIONFILE	= src/version
 
 #
 #	Sources.
