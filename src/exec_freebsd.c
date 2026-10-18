@@ -350,17 +350,27 @@ fbsd_kernphys_exported(struct fbsd_kernel *k)
 }
 
 /*
- * Will [start, end) be ours once boot services are gone?  A pre-13 kernel is
- * copied to a fixed physical address, so this is the one range that cannot be
- * negotiated with the firmware; loader.efi checks the same thing in
- * efi_verify_staging_size().
+ * Can [start, end) be taken over once boot services are gone?  A pre-13
+ * kernel is copied to a fixed physical address, so this is the one range that
+ * cannot be negotiated with the firmware.
+ *
+ * loader.efi does not ask: efi_copy_finish() moves its whole staging area to
+ * 2MiB whatever is there (only the Hyper-V workaround in
+ * efi_verify_staging_size() ever limits it), and on firmware that keeps ACPI
+ * tables or an S3 lockbox low that is exactly what boots.  So the types the
+ * kernel can live without are taken, with a warning, and only the ones it
+ * cannot are refused: the runtime services it is about to call, anything that
+ * is not memory at all, and memory the firmware says is bad.
  */
 static bool
-fbsd_range_free(EFI_MEMORY_DESCRIPTOR *memmap, UINTN mapsz, UINTN descsize,
+fbsd_dest_usable(EFI_MEMORY_DESCRIPTOR *memmap, UINTN mapsz, UINTN descsize,
     uint64_t start, uint64_t end)
 {
 	EFI_MEMORY_DESCRIPTOR *desc;
 	uint64_t dstart, dend, covered;
+#ifdef EFIBOOT_ACPI
+	uint64_t rsdp;
+#endif
 	UINTN i, ndesc;
 
 	ndesc = mapsz / descsize;
@@ -379,9 +389,25 @@ fbsd_range_free(EFI_MEMORY_DESCRIPTOR *memmap, UINTN mapsz, UINTN descsize,
 		case EfiBootServicesData:
 		case EfiConventionalMemory:
 			break;
+
+		case EfiReservedMemoryType:
+		case EfiACPIReclaimMemory:
+		case EfiACPIMemoryNVS:
+			printf("boot: overwriting %llu KB of firmware memory "
+			    "at 0x%llx (EFI type %u), as loader.efi does\n",
+			    (unsigned long long)(desc->NumberOfPages *
+			    EFI_PAGE_SIZE / 1024),
+			    (unsigned long long)dstart, (unsigned)desc->Type);
+			break;
+
 		default:
-			printf("boot: physical 0x%llx is in use by the "
-			    "firmware (EFI memory type %u)\n",
+			/*
+			 * Runtime services code and data (the kernel calls
+			 * into them), memory mapped I/O, PAL code, persistent
+			 * memory, memory the firmware marked unusable.
+			 */
+			printf("boot: physical 0x%llx cannot be overwritten "
+			    "(EFI memory type %u)\n",
 			    (unsigned long long)dstart,
 			    (unsigned)desc->Type);
 			return false;
@@ -396,6 +422,19 @@ fbsd_range_free(EFI_MEMORY_DESCRIPTOR *memmap, UINTN mapsz, UINTN descsize,
 		    (unsigned long long)start, (unsigned long long)end);
 		return false;
 	}
+
+	/*
+	 * The one piece of that firmware memory the kernel really does need:
+	 * it is told where the RSDP is and reads the tables from there.
+	 */
+#ifdef EFIBOOT_ACPI
+	rsdp = (uint64_t)(uintptr_t)efi_acpi_root();
+	if (rsdp >= start && rsdp < end) {
+		printf("boot: the ACPI tables are at 0x%llx, inside the "
+		    "kernel's own memory\n", (unsigned long long)rsdp);
+		return false;
+	}
+#endif
 
 	return true;
 }
@@ -927,11 +966,11 @@ exec_freebsd(const char *fname, const char *args)
 		if (k.stage < k.kstart)
 			printf("boot: staging area below 0x%llx\n",
 			    (unsigned long long)k.kstart);
-		else if (!fbsd_range_free(memmap, mapsz, descsize, copy.dst,
+		else if (!fbsd_dest_usable(memmap, mapsz, descsize, copy.dst,
 		    copy.dst + copy.len))
 			printf("boot: this kernel has to run at physical "
-			    "0x%llx-0x%llx, which the firmware does not "
-			    "leave free\n", (unsigned long long)copy.dst,
+			    "0x%llx-0x%llx, which is not available\n",
+			    (unsigned long long)copy.dst,
 			    (unsigned long long)(copy.dst + copy.len));
 		else if (fbsd_overlaps(ptphys, 9 * EFI_PAGE_SIZE, copy.dst,
 		    copy.len) ||

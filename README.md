@@ -105,6 +105,8 @@ src/                     local sources that replace vendored ones
                           EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
                           either: exec_hook.c, which picks the loader)
 tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff
+tests/ufs2get.py         reads one file out of a UFS2 image, to get a kernel
+                         out of a FreeBSD memstick without mounting it
 tools/sync-from-netminix.sh   re-vendor from a netminix/NetBSD source tree
 tools/update-gnu-efi.sh  re-vendor gnu-efi from upstream + apply patches/
 tools/update-freebsd-zfs.sh   re-vendor FreeBSD's ZFS reader
@@ -268,15 +270,33 @@ Which physical address the kernel runs at depends on its age, the way
   tables an identity map for the kernel.
 
 The copy destination is the one allocation that cannot be negotiated with the
-firmware, so it is checked against the memory map first: every page of
-`[2MiB, kernend)` has to be conventional, loader or boot-services memory, all
-of which is ours once boot services are gone. If the firmware keeps something
-else there, the boot is refused with the range printed rather than attempted
-— and that is a real limit of the old layout, not of this loader (it is why
-FreeBSD made the kernel relocatable in 13; `loader.efi` caps its staging area
-to the same contiguous run in `efi_verify_staging_size()`). The trampoline,
-its stack and the page tables are checked to be outside the destination too,
-since they are used after the copy.
+firmware, so it is checked against the memory map first. `loader.efi` does
+not check at all — `efi_copy_finish()` moves its whole 64MB staging area to
+2MiB whatever is there, and on firmware that keeps an ACPI lockbox or S3 data
+low (this OVMF build has ~1MB of ACPI NVS at 8MiB) that is exactly what
+boots. So the same thing is done, with the overwritten ranges named:
+
+```
+boot: pre-13 kernel, staged here and moved to physical 0x200000 at handoff
+boot: overwriting 32 KB of firmware memory at 0x800000 (EFI type 10), as loader.efi does
+boot: overwriting 960 KB of firmware memory at 0x810000 (EFI type 10), as loader.efi does
+```
+
+What is refused rather than overwritten: runtime services code and data (the
+kernel is about to call into them), memory mapped I/O and PAL code (not
+memory), persistent memory, memory the firmware marked unusable, an address
+range the memory map does not describe at all, and — the one piece of that
+otherwise expendable firmware memory the kernel does need — the ACPI tables,
+if the RSDP itself is inside the destination. The trampoline, its stack and
+the page tables are checked to be outside it too, since they are used after
+the copy.
+
+Detection has one subtlety worth knowing: a pre-13 kernel *also* has a
+`kernphys` symbol — `kernphys = 0x200000` from its linker script, which is
+how `machdep.c` and `pmap.c` refer to the load address. It is an absolute
+`NOTYPE` symbol, while 13's is a real variable, so the lookup has to insist
+on `STT_OBJECT` (upstream's `is_kernphys_relocatable()` does, and so does
+this).
 
 Modules are preloaded the way `loader.efi` does it: `/boot/loader.conf` next
 to the kernel is read, every `<name>_load="YES"` line loads
@@ -412,27 +432,45 @@ memory map. The same stub also boots over the firmware's TFTP
 (`boot net0:fbsd`), and detection by ELF note alone (OS/ABI left as System V)
 works too.
 
-All three variants pass every check under OVMF, which is as far as the pre-13
-layout could be taken here: no FreeBSD 12 binary was reachable to test
-against (`archive.freebsd.org` is unreachable from this network and the
-mirrors have dropped 12.x), so what a real pre-13 kernel exercises beyond the
-stub is its own code, not this loader's. A real 15.1 kernel with the
-`kernphys` entry in its `.symtab` renamed — which is exactly what a pre-13
-kernel looks like to the loader — is detected as pre-13 and then correctly
-refused on this firmware:
+All three variants pass every check under OVMF.
+
+### Verified with FreeBSD 12.1
+
+`FreeBSD-12.1-RELEASE-amd64-memstick.img` — a real pre-13 release — boots
+with this loader, kernel and userland:
 
 ```
-Loading fs0:kernel12 at 0xffffffff80200000 (phys 0x76a00000)
+Loading fs0:kernel at 0xffffffff80200000 (phys 0x76a00000)
 boot: pre-13 kernel, staged here and moved to physical 0x200000 at handoff
-boot: physical 0x800000 is in use by the firmware (EFI memory type 10)
-boot: this kernel has to run at physical 0x200000-0x2555000, which the firmware does not leave free
+boot: overwriting 32 KB of firmware memory at 0x800000 (EFI type 10), as loader.efi does
+boot: overwriting 4 KB of firmware memory at 0x80b000 (EFI type 10), as loader.efi does
+boot: overwriting 960 KB of firmware memory at 0x810000 (EFI type 10), as loader.efi does
+Starting FreeBSD at 0xffffffff8036b000 (modulep 0x264a000, kernend 0x264c000)
+---<<BOOT>>---
+FreeBSD 12.1-RELEASE r354233 GENERIC amd64
+real memory  = 2146385920 (2046 MB)
+...
+Trying to mount root from ufs:/dev/ufs/FreeBSD_Install []...
+Starting file system checks:
+Mounting local filesystems:.
+Starting devd.
+...
+Welcome to FreeBSD!
+Console type [vt100]:
 ```
 
-This OVMF build keeps about 1MB of ACPI NVS at 8MiB, so only 6MiB is
-contiguously free from 2MiB — enough for the stubs, not for a 29MB GENERIC.
-`loader.efi` hits the same wall on the same firmware (its staging area would
-be capped to those 6MiB), which is the fragmentation that FreeBSD 13's
-relocatable kernel was for.
+i.e. a 31MB kernel staged at 0x76a00000, moved to 2MiB at handoff, entered at
+the same address FreeBSD's own loader uses for it (`Start @
+0xffffffff8036b000`), mounting the image's UFS root and running the installer.
+The image is attached as a second disk; the kernel comes from the ESP, since
+this loader does not read FreeBSD slices (see Known limits). To get it out of
+the image without mounting anything, [tests/ufs2get.py](tests/ufs2get.py)
+reads a single file out of a UFS2 filesystem:
+
+```bash
+python3 tests/ufs2get.py FreeBSD-12.1-RELEASE-amd64-memstick.img     827904 /boot/kernel/kernel kernel     # 827904 = (1601 + 16) * 512,
+                                          # MBR slice 2 + BSD label part a
+```
 
 Regression checked in the same round: a MINIX/multiboot2 kernel still boots
 through the hook (`EIP=0x00400001` at its entry point), FreeBSD 15.1 still
@@ -700,6 +738,7 @@ netminix build has. Under OVMF in QEMU:
 | bootx64, `boot fs0:fbsd` (the stub, all three variants) | all handoff checks pass, both kernel layouts |
 | bootx64, `boot zfs:/boot/kernel/kernel` | FreeBSD 15.1 to `login:` off the ZFS pool |
 | bootx64, `boot fs0:vmlinuz-virt initrd=...` | Linux 6.18.52 to an initramfs shell |
+| bootx64, `boot fs0:kernel` (FreeBSD 12.1 GENERIC) | pre-13 layout, to the installer's first prompt |
 
 The last four are what [tests/fbsdstub/](tests/fbsdstub) and the FreeBSD, ZFS
 and Linux sections above describe; they are re-run together after any change
@@ -731,10 +770,15 @@ add the files to the list in the script.
 ## Known limits
 
 * FreeBSD support is amd64 only, and module dependencies are not resolved.
-* A pre-13 FreeBSD kernel can only be booted where the firmware leaves
-  `[2MiB, kernend)` free, since that is where such a kernel has to run; on
-  firmware that reserves low memory (this OVMF build does, at 8MiB) only a
-  small one fits. FreeBSD's own loader has the same limit.
+* A pre-13 FreeBSD kernel has to run at physical 2MiB, so booting one means
+  overwriting whatever the firmware left in `[2MiB, kernend)`. Expendable
+  firmware memory there is overwritten (with a warning) exactly as
+  `loader.efi` does; memory the kernel would miss is refused instead. See the
+  FreeBSD section.
+* Only MBR/GPT partitions and NetBSD disklabels are enumerated, not FreeBSD
+  slices with a BSD label inside (MBR type `0xa5`), so a kernel on such a
+  disk has to be reached some other way — the partition code is in a vendored
+  file that this tree does not patch.
 * Linux support is x86-64 only and needs a kernel with a 64-bit entry
   point (boot protocol 2.12 or newer); see the Linux section for what is
   left out of the protocol.
