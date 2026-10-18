@@ -160,3 +160,9 @@ with 60 entries).
 * Physical block numbers past 2³¹ are refused (`EFBIG`), so a `/boot` living
   that far into a large disk cannot be read. Nothing verifies metadata
   checksums either; this is a reader for booting, not for repairing.
+* A file system whose superblock has `recover` set — a journal that was
+  never replayed, which is what an unclean shutdown leaves — is refused with
+  `ENODEV`, as upstream refuses it. Replaying a journal is not something a
+  read-only loader can do, and reading around one means reading stale
+  metadata. Boot the system once and shut it down cleanly, or `fsck` it, and
+  the flag goes away.

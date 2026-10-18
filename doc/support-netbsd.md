@@ -50,13 +50,27 @@ What can be booted from, and what is on it:
 ```
 > lspart
 device label            type            ostype
-hd1b   "Minix-root"     minix-mfs       MINIX
-hd1c   "Minix-usr"      minix-mfs       -
-hd1d   "Minix-home"     minix-mfs       -
-hd2a   -                4.2BSD          FreeBSD
-hd3a   "boot"           linux-data      Linux
-hd4a   -                4.2BSD          NetBSD
+hd1b   -                linux-data      -
+hd1d   "FreeBSD11"      freebsd-ufs     FreeBSD
+hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD
+hd1f   "FreeBSD13"      freebsd-ufs     FreeBSD
 ```
+
+That is a real multi-boot disk: one GPT with an ESP, an Ubuntu root, three
+FreeBSD installations and two swap partitions. Three things in it are worth
+pointing at:
+
+* the ESP is not listed, as described below;
+* the swap partitions are not listed either, and for a different reason —
+  `efiblock.c` only enumerates GPT types it has a file system for, so they
+  never become devices at all. The letters skip accordingly (`hd1c` and
+  `hd1g` are missing);
+* `hd1b` is an ext4 root that this loader will not read: its superblock has
+  the `recover` flag, i.e. a journal that was never replayed, and a read-only
+  loader that replayed nothing would be reading stale metadata. `ls hd1b:/`
+  says `Unknown error: code 19` (`ENODEV`) and the ostype is honestly `-`.
+  The same disk's `hd1d` lists fine, and `boot hd1e:/boot/kernel/kernel -h`
+  brings up FreeBSD 12.0-RELEASE-p7.
 
 * **device** — the name `boot` takes, so every line is something that can be
   typed at the prompt.

@@ -305,8 +305,13 @@ Console type [vt100]:
 i.e. a 31MB kernel staged at 0x76a00000, moved to 2MiB at handoff, entered at
 the same address FreeBSD's own loader uses for it (`Start @
 0xffffffff8036b000`), mounting the image's UFS root and running the installer.
-The kernel is read off the image's own `0xa5` slice (`hd1a`, with the image
-attached as a second disk), including its `/boot/loader.conf`; the same boot
+A FreeBSD 12.0-RELEASE-p7 *installation* boots the same way, off a
+`freebsd-ufs` GPT partition of a multi-boot disk that also carries two other
+FreeBSD installations and an Ubuntu — `boot hd1e:/boot/kernel/kernel -h`,
+same staging copy, same handoff.
+
+The 12.1 kernel is read off the image's own `0xa5` slice (`hd1a`, with the
+image attached as a second disk), including its `/boot/loader.conf`; the same boot
 from a copy of the kernel on the ESP works too. The no-label case is checked
 separately, with a disk whose `0xa5` slice holds a FAT file system written
 straight into it: the slice shows up as `hd1a`, the probes settle on `dosfs`,
