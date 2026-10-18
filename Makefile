@@ -21,8 +21,6 @@
 #		EFIBOOT_MULTIBOOT2=yes|no	multiboot2 kernels
 #		EFIBOOT_MINIX=yes|no		MINIX kernels (needs EFIBOOT_FDT=yes)
 #		EFIBOOT_FDT=yes|no		devicetree boot support
-#		EFIBOOT_NET=uefi|libsa		firmware DHCP/TFTP, or libsa's
-#						own IP stack over SNP
 #		EFIBOOT_FREEBSD=yes|no		boot FreeBSD/amd64 kernels too
 #		EFIBOOT_LINUX=yes|no		boot Linux/x86-64 kernels too
 #		EFIBOOT_ZFS=yes|no		read ZFS pools (zfs:pool/ds:/path)
@@ -50,7 +48,6 @@ OBJDUMP		?= $(CROSS_COMPILE)objdump
 
 EFIBOOT_TIMEOUT	?= 5
 EFIBOOT_DEBUG	?= no
-EFIBOOT_NET	?= uefi
 WERROR		?= no
 
 ifeq ($(wildcard $(TOPDIR)/mk/$(TARGET).mk),)
@@ -97,19 +94,14 @@ ifeq ($(EFIBOOT_DEBUG),yes)
 OPT_CPPFLAGS	+= -DEFIBOOT_DEBUG
 endif
 
-#	Network backend.  "uefi" hands DHCP and TFTP to the firmware's
-#	EFI_PXE_BASE_CODE protocol and leaves libsa's IP stack out of the
-#	image; "libsa" is the upstream configuration.
-ifeq ($(EFIBOOT_NET),uefi)
-PROG_SRCS	+= $(EFIBOOT_SRCS.net_uefi)
-OPT_CPPFLAGS	+= -DEFIBOOT_NET_UEFI
-else ifeq ($(EFIBOOT_NET),libsa)
-PROG_SRCS	+= $(EFIBOOT_SRCS.net_libsa)
-LIBSA_SRCS	+= $(LIBSA_SRCS.net)
-OPT_CPPFLAGS	+= -DSUPPORT_BOOTP -DSUPPORT_DHCP -DSUPPORT_TFTP
-else
-$(error EFIBOOT_NET must be uefi or libsa (got '$(EFIBOOT_NET)'))
+#	Networking.  DHCP and TFTP are the firmware's job
+#	(EFI_PXE_BASE_CODE); libsa's own IP stack is not built.
+ifdef EFIBOOT_NET
+$(error EFIBOOT_NET is gone: DHCP and TFTP are always the firmware's \
+    (EFI_PXE_BASE_CODE) and libsa's IP stack is not built.  See the \
+    networking section of README.md)
 endif
+PROG_SRCS	+= $(EFIBOOT_SRCS.net)
 
 #	ZFS.  src/devopen.c replaces the vendored one so that "zfs:..." paths
 #	reach the reader; the vendored copy is left out of the build.
@@ -446,7 +438,6 @@ help:
 	@echo "options:   EFIBOOT_ACPI=$(EFIBOOT_ACPI)" \
 	    "EFIBOOT_MULTIBOOT2=$(EFIBOOT_MULTIBOOT2)" \
 	    "EFIBOOT_FDT=$(EFIBOOT_FDT) EFIBOOT_MINIX=$(EFIBOOT_MINIX)" \
-	    "EFIBOOT_NET=$(EFIBOOT_NET)" \
 	    "EFIBOOT_FREEBSD=$(EFIBOOT_FREEBSD) EFIBOOT_LINUX=$(EFIBOOT_LINUX)" \
 	    "EFIBOOT_ZFS=$(EFIBOOT_ZFS)"
 	@echo "gnu-efi:   $(shell sed -n 's/^version:[[:space:]]*/version /p' \

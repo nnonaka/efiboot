@@ -75,7 +75,6 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | `EFIBOOT_ACPI` | `yes` | ACPI boot support |
 | `EFIBOOT_MULTIBOOT2` | `yes` | multiboot2 kernels (`exec_multiboot2.c`) |
 | `EFIBOOT_FDT` | `no` | devicetree support (`efifdt.c`, `overlay.c`, libfdt) |
-| `EFIBOOT_NET` | `uefi` | `uefi`: DHCP and TFTP done by the firmware; `libsa`: upstream's own IP stack over SNP |
 | `EFIBOOT_FREEBSD` | `yes` (bootx64) | boot FreeBSD/amd64 kernels as well; `no` on bootia32 |
 | `EFIBOOT_ZFS` | `yes` (bootx64) | read ZFS pools (`zfs:pool/dataset:/path`); `no` on bootia32 |
 | `EFIBOOT_LINUX` | `yes` (bootx64) | boot Linux/x86-64 kernels as well; `no` on bootia32 |
@@ -100,7 +99,7 @@ mk/sources.mk            source lists (mirrors Makefile.efiboot and the libsa/
 mk/bootx64.mk            per target config (mirrors bootx64/Makefile)
 mk/bootia32.mk           per target config (mirrors bootia32/Makefile)
 src/                     local sources that replace vendored ones
-                         (EFIBOOT_NET=uefi: conf.c, efinet_pxe.c;
+                         (networking: conf.c, efinet_pxe.c;
                           EFIBOOT_FREEBSD: exec_freebsd.c, efiblock.c, ...;
                           EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
                           either: exec_hook.c, which picks the loader)
@@ -140,23 +139,25 @@ Two deliberate differences:
   header comes from this tree, so no sysroot or host libc headers are involved.
 * `-Werror` is off by default (see `WERROR` above).
 
-Verified when this tree was packaged, with `EFIBOOT_NET=libsa` and gnu-efi
-3.0.14 — i.e. the exact upstream configuration: same 308 objects as the
-netminix build, same six PE sections and (to within gcc 12 vs 13 codegen) the
-same section sizes and the same 414 dynamic symbols, and both `bootx64.efi`
-and `bootia32.efi` booting under OVMF in QEMU to the `>` boot prompt. The
-object count and section list have since moved with the gnu-efi 4.0.4 update
-and the network backend; see those sections for what each one verified.
+Verified when this tree was packaged, in what was then the exact upstream
+configuration — gnu-efi 3.0.14 and libsa's own IP stack, both since dropped:
+same 308 objects as the netminix build, same six PE sections and (to within
+gcc 12 vs 13 codegen) the same section sizes and the same 414 dynamic symbols,
+and both `bootx64.efi` and `bootia32.efi` booting under OVMF in QEMU to the
+`>` boot prompt. That comparison cannot be repeated as it stands now; the
+object count and section list moved with the gnu-efi 4.0.4 update and with
+networking going to the firmware. See those sections for what each one
+verified.
 
-## Networking: firmware instead of libsa (EFIBOOT_NET)
+## Networking: the firmware's job
 
-By default (`EFIBOOT_NET=uefi`) the bootloader does not speak IP itself. DHCP
-and TFTP are left to the firmware's `EFI_PXE_BASE_CODE` protocol, and libsa's
-IP stack is not linked in at all: 14 libsa sources (`arp.c`, `bootp.c`, `ip.c`,
-`udp.c`, `net.c`, `netif.c`, `nfs.c`, `rpc.c`, `tftp.c`, ...) and efiboot's
-`efinet.c`, `dev_net.c` and `efipxe.c` are replaced by
-[src/efinet_pxe.c](src/efinet_pxe.c) and [src/conf.c](src/conf.c) — 299 objects
-instead of 315, and `-DSUPPORT_BOOTP -DSUPPORT_DHCP -DSUPPORT_TFTP` are gone.
+The bootloader does not speak IP itself. DHCP and TFTP are left to the
+firmware's `EFI_PXE_BASE_CODE` protocol, and libsa's IP stack is not built at
+all: 14 libsa sources (`arp.c`, `bootp.c`, `ip.c`, `udp.c`, `net.c`,
+`netif.c`, `nfs.c`, `rpc.c`, `tftp.c`, ...) and efiboot's `efinet.c`,
+`dev_net.c` and `efipxe.c` are replaced by
+[src/efinet_pxe.c](src/efinet_pxe.c) and [src/conf.c](src/conf.c), and
+`-DSUPPORT_BOOTP -DSUPPORT_DHCP -DSUPPORT_TFTP` are gone with them.
 
 What the backend does:
 
@@ -176,11 +177,13 @@ What the backend does:
   still lists the interfaces (now with a `dhcp` flag), and `efifdt.c` still
   gets the booted MAC address.
 
-Gone with `EFIBOOT_NET=uefi`: NFS root (`nfs_mount`, bootparam, RPC), RARP, and
-the libsa `netif` layer. DHCP deliberately never sets `rootpath`, so
-`devopen()` always lands on TFTP. `net0:` is still the device name and
-`boot.cfg` is unaffected. Build with `EFIBOOT_NET=libsa` if you need NFS or an
-unmodified upstream image.
+Gone with it: NFS root (`nfs_mount`, bootparam, RPC), RARP, and the libsa
+`netif` layer. DHCP deliberately never sets `rootpath`, so `devopen()` always
+lands on TFTP. `net0:` is still the device name and `boot.cfg` is unaffected.
+There is no switch back — an image with libsa's stack means the vendored
+`conf.c`, `dev_net.c`, `efinet.c` and `efipxe.c`, plus `LIBSA_SRCS.net` and
+`-DSUPPORT_BOOTP -DSUPPORT_DHCP -DSUPPORT_TFTP`; the netminix tree builds that
+configuration if you need it.
 
 Three practical notes. The firmware has to actually provide
 `EFI_PXE_BASE_CODE` — the 64-bit OVMF build does; the 32-bit `OVMF32_*` build
@@ -214,8 +217,9 @@ into the kernel's ELF entry point, 32-bit protected mode, `ESI` pointing at the
 entry address — so the kernel really was fetched over the firmware's TFTP and
 started. A missing file reports an error and returns to the menu; a file that
 is not a kernel is fetched and then rejected (`read header short`), which
-exercises `read`/`resid`. An `EFIBOOT_NET=libsa` image booted the same way
-behaves identically, which is how the two backends were compared.
+exercises `read`/`resid`. While both backends were still buildable, a libsa
+image booted the same way behaved identically, which is how the two were
+compared.
 
 ## Booting FreeBSD
 
@@ -537,9 +541,9 @@ python3 tests/ufs2get.py FreeBSD-12.1-RELEASE-amd64-memstick.img     827904 /boo
 Regression checked in the same round: a MINIX/multiboot2 kernel still boots
 through the hook (`EIP=0x00400001` at its entry point), FreeBSD 15.1 still
 boots to multi-user off ZFS (i.e. a real kernel is still recognised as
-relocatable), Linux still boots, and bootia32, `EFIBOOT_NET=libsa`,
-`WERROR=yes` on both targets, `EFIBOOT_FREEBSD=no` and `EFIBOOT_FDT=yes
-EFIBOOT_MINIX=yes` all build clean.
+relocatable), Linux still boots, and bootia32, `WERROR=yes` on both targets,
+`EFIBOOT_FREEBSD=no` and `EFIBOOT_FDT=yes EFIBOOT_MINIX=yes` all build
+clean.
 
 ## ZFS
 
@@ -784,7 +788,7 @@ contains no string literals at all. The section list is now
 
 ### Verified
 
-All of bootx64, bootia32, `EFIBOOT_NET=libsa`, `WERROR=yes` (both targets),
+All of bootx64, bootia32, `WERROR=yes` (both targets),
 `EFIBOOT_FDT=yes EFIBOOT_MINIX=yes`, `EFIBOOT_ACPI=no EFIBOOT_MULTIBOOT2=no`
 and each of `EFIBOOT_FREEBSD`/`EFIBOOT_ZFS`/`EFIBOOT_LINUX` turned off build
 with one warning — the same `memmap set but not used` in `efiboot.c` that the
@@ -794,9 +798,8 @@ netminix build has. Under OVMF in QEMU:
 | --- | --- |
 | bootx64, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
 | bootx64, `boot net0:netbsd` over firmware TFTP | kernel handoff, `EIP=0x00400001` |
-| bootx64 `EFIBOOT_NET=libsa`, same TFTP boot | kernel handoff, `EIP=0x00400001` |
 | bootia32, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
-| bootia32, network | this distro's `OVMF32_CODE_4M.fd` has no network stack at all — the libsa backend fails the same way, so it is the firmware, not the port |
+| bootia32, network | this distro's `OVMF32_CODE_4M.fd` has no network stack at all, so `net0:` fails there whatever the loader does |
 | bootx64, `boot fs0:fbsd` (the stub, all three variants) | all handoff checks pass, both kernel layouts |
 | bootx64, `boot zfs:/boot/kernel/kernel` | FreeBSD 15.1 to `login:` off the ZFS pool |
 | bootx64, `boot fs0:vmlinuz-virt initrd=...` | Linux 6.18.52 to an initramfs shell |
@@ -822,13 +825,14 @@ the x86 `sys/arch/*/include`, `common/include`), so flipping the
 sync adds or removes source files, update `mk/sources.mk` to match.
 
 The one exception is the networking headers. `sys/{net,netinet,netinet6,altq}`
-are large and only 18 files in them are reachable from libsa's net code
-(`libsa/net.h` → `<net/if_ether.h>`, and transitively `netinet/in.h` →
-`<netinet6/in6.h>`, `net/if.h` → `<altq/if_altq.h>`), so the script names those
-18 explicitly instead of copying 186 files. They are genuinely required —
-without them the build stops at `libsa/net.h:41` — and with only those 18 the
-binary is byte-identical. A knob or port that needs more of those trees has to
-add the files to the list in the script.
+are large and only 18 files in them are reachable from `libsa/net.h`
+(→ `<net/if_ether.h>`, and transitively `netinet/in.h` → `<netinet6/in6.h>`,
+`net/if.h` → `<altq/if_altq.h>`), so the script names those 18 explicitly
+instead of copying 186 files. They are still needed with libsa's IP stack
+gone, because `prompt.c`, `efigetsecs.c` and `src/efinet_pxe.c` include
+`libsa/net.h` for the address types and `bootfile[]`/`rootpath[]` — without
+them the build stops at `libsa/net.h:41`. A port that needs more of those
+trees has to add the files to the list in the script.
 
 ## Known limits
 
@@ -851,5 +855,5 @@ add the files to the list in the script.
 * `sys/` and `common/` are a snapshot, not a submodule. Local fixes made here
   need to go back into netminix (and will be overwritten by `make sync`).
   Divergence lives in `src/` instead, with the Makefile leaving the vendored
-  file out of the build: that is how `EFIBOOT_NET=uefi` replaces `conf.c`,
-  `efinet.c`, `dev_net.c` and `efipxe.c` without touching `sys/`.
+  file out of the build: that is how the firmware networking replaces
+  `conf.c`, `efinet.c`, `dev_net.c` and `efipxe.c` without touching `sys/`.

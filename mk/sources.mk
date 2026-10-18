@@ -43,12 +43,10 @@ EFIBOOT_SRCS = \
 	$(EFI)/efigop.c \
 	$(EFI)/smbios.c
 
-# Network backends, selected by EFIBOOT_NET.  "uefi" leaves DHCP and TFTP to
-# the firmware (EFI_PXE_BASE_CODE); "libsa" is the upstream configuration, with
-# libsa speaking IP itself over the Simple Network Protocol.
-EFIBOOT_SRCS.net_uefi	= src/conf.c src/efinet_pxe.c
-EFIBOOT_SRCS.net_libsa	= $(EFI)/conf.c $(EFI)/dev_net.c $(EFI)/efinet.c \
-			  $(EFI)/efipxe.c
+# Networking: DHCP and TFTP are left to the firmware's EFI_PXE_BASE_CODE
+# protocol, so these replace the vendored conf.c, dev_net.c, efinet.c and
+# efipxe.c, and libsa's IP stack is not built at all.
+EFIBOOT_SRCS.net	= src/conf.c src/efinet_pxe.c
 
 # ZFS (EFIBOOT_ZFS).  The reader is FreeBSD's, vendored under freebsd/;
 # src/zfs/efizfs.c includes zfsimpl.c (and through it zfssubr.c and the
@@ -90,8 +88,8 @@ LIBFDT_SRCS = \
 	$(FDT)/fdt_wip.c
 
 # libsa, as configured by Makefile.efiboot (SA_USE_LOADFILE, SA_USE_CREAD,
-# SA_ENABLE_LS_OP, SA_ENABLE_BIENDIAN).  globals.c stays even with
-# EFIBOOT_NET=uefi: boot.c and devopen.c use bootfile[] and rootpath[].
+# SA_ENABLE_LS_OP, SA_ENABLE_BIENDIAN), less the IP stack (no SA_INCLUDE_NET).
+# globals.c stays: boot.c and devopen.c use bootfile[] and rootpath[].
 LIBSA_SRCS = \
 	$(LIBC)/stdlib/getopt.c \
 	$(LIBC)/string/bcopy.c \
@@ -148,22 +146,6 @@ LIBSA_SRCS = \
 	$(SA)/ustarfs.c \
 	$(SA)/write.c
 
-# libsa's own IP stack (SA_INCLUDE_NET); only for EFIBOOT_NET=libsa.
-LIBSA_SRCS.net = \
-	$(SA)/arp.c \
-	$(SA)/bootp.c \
-	$(SA)/bootparam.c \
-	$(SA)/ether.c \
-	$(SA)/ether_sprintf.c \
-	$(SA)/ip.c \
-	$(SA)/ip_cksum.c \
-	$(SA)/net.c \
-	$(SA)/netif.c \
-	$(SA)/nfs.c \
-	$(SA)/rarp.c \
-	$(SA)/rpc.c \
-	$(SA)/tftp.c \
-	$(SA)/udp.c
 
 # libkern (machine independent part).
 LIBKERN_SRCS = \

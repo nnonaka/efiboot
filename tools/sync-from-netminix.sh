@@ -71,7 +71,8 @@ for d in sys/sys sys/ufs sys/fs/cd9660 sys/fs/msdosfs \
 done
 
 # The networking trees are big and only a handful of headers are reachable
-# from libsa's net code (net.h -> <net/if_ether.h>, ...), so take just those.
+# from libsa/net.h (-> <net/if_ether.h>, ...), which the bootloader still
+# includes for its address types, so take just those.
 # netinet6/in6.h comes in via netinet/in.h, altq/if_altq.h via net/if.h.
 # If a new knob or port needs more of them, add the files here.
 copy_files sys/net dlt.h ethertypes.h if.h if_arp.h if_ether.h if_stats.h \
