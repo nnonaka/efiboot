@@ -3,7 +3,6 @@
  *
  *	> lspart
  *	device label            type            ostype
- *	hd0a   "EFI system"     efi             EFI
  *	hd1a   -                4.2BSD          NetBSD
  *	hd1b   "Minix-root"     minix-mfs       MINIX
  *
@@ -16,9 +15,11 @@
  * anything, since it opens a file per candidate.
  *
  * The partitions listed are the ones efiblock.c enumerated, which are
- * exactly the ones "boot" can reach.  A partition whose file system none of
- * the readers understands still appears: it has a type, just nothing this
- * loader can read in it, and seeing it is more use than hiding it.
+ * exactly the ones "boot" can reach, less the EFI system partitions: an ESP
+ * holds loaders, not a system to boot, and the one this loader came from is
+ * reached as fs0: anyway.  A partition whose file system none of the readers
+ * understands still appears: it has a type, just nothing this loader can read
+ * in it, and seeing it is more use than hiding it.
  */
 
 #define FSTYPENAMES		/* for fstypenames[], as efiblock.c does */
@@ -34,8 +35,7 @@
 
 /*
  * What a file in the root says about the system installed there.  First
- * match wins, so the ESP comes last: a FreeBSD or NetBSD ESP has an
- * \EFI\BOOT\BOOTX64.EFI too, but its own kernel is what identifies it.
+ * match wins.
  *
  * These are fixed names: there is no way to match "vmlinuz-*" here, since a
  * file system reader in libsa can list a directory to the console but cannot
@@ -58,15 +58,12 @@ static const struct {
 	{ "/boot/grub/grub.cfg",		"Linux" },
 	{ "/grub/grub.cfg",			"Linux" },
 	{ "/boot/grub2/grub.cfg",		"Linux" },
-	{ "/EFI/BOOT/BOOTX64.EFI",		"EFI" },
-	{ "/EFI/BOOT/BOOTIA32.EFI",		"EFI" },
 };
 
 static const struct {
 	struct uuid	guid;
 	const char	*name;
 } gpt_type_name[] = {
-	{ GPT_ENT_TYPE_EFI,			"efi" },
 	{ GPT_ENT_TYPE_NETBSD_FFS,		"netbsd-ffs" },
 	{ GPT_ENT_TYPE_NETBSD_LFS,		"netbsd-lfs" },
 	{ GPT_ENT_TYPE_NETBSD_RAIDFRAME,	"netbsd-raid" },
@@ -180,12 +177,29 @@ part_ostype(const char *devname)
 	return "-";
 }
 
+/*
+ * An EFI system partition is where loaders live, not a system to boot, so it
+ * is left out of the list.
+ */
+static bool
+part_is_esp(struct efi_block_part *bpart)
+{
+	static const struct uuid efi = GPT_ENT_TYPE_EFI;
+
+	return bpart->type == EFI_BLOCK_PART_GPT &&
+	    memcmp(bpart->gpt.ent.ent_type, &efi,
+	    sizeof(bpart->gpt.ent.ent_type)) == 0;
+}
+
 static void
 lspart_one(struct efi_block_dev *bdev, struct efi_block_part *bpart,
     void *arg)
 {
 	char devname[16], label[48], type[48];
 	int *nfound = arg;
+
+	if (part_is_esp(bpart))
+		return;
 
 	snprintf(devname, sizeof(devname), "hd%u%c", bdev->index,
 	    bpart->index + 'a');

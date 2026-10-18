@@ -50,7 +50,6 @@ What can be booted from, and what is on it:
 ```
 > lspart
 device label            type            ostype
-hd1a   "EFI system"     efi             EFI
 hd1b   "Minix-root"     minix-mfs       MINIX
 hd1c   "Minix-usr"      minix-mfs       -
 hd1d   "Minix-home"     minix-mfs       -
@@ -66,14 +65,16 @@ hd4a   -                4.2BSD          NetBSD
   (the GUID itself when it is not one this loader knows), the file system
   type of a disklabel partition, or `ISO9660`.
 * **ostype** — what was found on it: `/netbsd`, `/boot/kernel/kernel`,
-  `/boot/minix_default/kernel`, `/bsd`, a Linux kernel or GRUB configuration,
-  or an `\EFI\BOOT\BOOT*.EFI` for an ESP. These are fixed names — a reader
+  `/boot/minix_default/kernel`, `/bsd`, or a Linux kernel or GRUB
+  configuration. These are fixed names — a reader
   in libsa can list a directory to the console but cannot hand the names
   back, so a `/boot` with only a versioned `vmlinuz-6.18.52-virt` in it says
   `-`, which is the honest answer.
 
 The partitions listed are the ones the loader enumerated, which are exactly
-the ones `boot` can reach; one whose file system none of the readers
+the ones `boot` can reach, less the EFI system partitions: an ESP holds
+loaders, not a system to boot, and the one this loader came from is reached
+as `fs0:` anyway. A partition whose file system none of the readers
 understands still appears, with `-` for its ostype.
 
 The command lives in [src/lspart.c](../src/lspart.c). `boot.c`'s command
