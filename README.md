@@ -101,7 +101,7 @@ mk/bootx64.mk            per target config (mirrors bootx64/Makefile)
 mk/bootia32.mk           per target config (mirrors bootia32/Makefile)
 src/                     local sources that replace vendored ones
                          (EFIBOOT_NET=uefi: conf.c, efinet_pxe.c;
-                          EFIBOOT_FREEBSD: exec_freebsd.c, ...;
+                          EFIBOOT_FREEBSD: exec_freebsd.c, efiblock.c, ...;
                           EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
                           either: exec_hook.c, which picks the loader)
 tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff
@@ -309,6 +309,36 @@ the kernel the section header table as `MODINFOMD_SHDR` (plus
 `MODINFOMD_ELFHDR`); `link_elf_obj` in the kernel does the relocation.
 Dependencies are not resolved — name them in order if you need more than one.
 
+### Reading a FreeBSD disk
+
+A FreeBSD disk is partitioned either the old way — an MBR slice of type
+`0xa5` with a BSD disklabel inside — or with GPT. Both are enumerated, so a
+kernel can be read from the disk it belongs to rather than from the ESP:
+
+```
+> dev
+hd0 (504 MB): PciRoot(0)/Pci(0x1F,0x2)/Sata(0x5,0xFFFF,0x0)
+hd1 (948 MB): PciRoot(0)/Pci(0x3,0x0)
+  hd1a (948 MB): 4.2BSD
+> boot hd1a:/boot/kernel/kernel -h vfs.root.mountfrom=ufs:/dev/ufs/FreeBSD_Install
+```
+
+The disklabel in a FreeBSD slice has the same on-disk format NetBSD uses, so
+the existing parser reads it, with one difference that matters: FreeBSD's
+partition offsets are relative to the slice, NetBSD's are absolute on the
+disk. A slice with no readable label — a file system written straight into
+it — becomes one partition covering the whole slice, and the file system
+probes decide what is in there. On the GPT side, `freebsd-ufs` partitions are
+recognised; `freebsd-zfs` needs nothing, since the ZFS reader probes every
+block device itself.
+
+This is the one place where a vendored file had to be replaced rather than
+extended: partition discovery and the device list are `static` in
+`sys/stand/efiboot/efiblock.c`, so [src/efiblock.c](src/efiblock.c) is a copy
+of it, built instead of the original when `EFIBOOT_FREEBSD=yes`. The changes
+are marked `FreeBSD slice`; after a `make sync`, `diff -u
+sys/stand/efiboot/efiblock.c src/efiblock.c` shows what to re-apply.
+
 Boot flags come from the arguments (`-s`, `-v`, `-d`, `-h`, ... become
 `MODINFOMD_HOWTO`), and any `name=value` argument becomes a kernel
 environment variable — efiboot has no variable store of its own, so that is
@@ -462,10 +492,16 @@ Console type [vt100]:
 i.e. a 31MB kernel staged at 0x76a00000, moved to 2MiB at handoff, entered at
 the same address FreeBSD's own loader uses for it (`Start @
 0xffffffff8036b000`), mounting the image's UFS root and running the installer.
-The image is attached as a second disk; the kernel comes from the ESP, since
-this loader does not read FreeBSD slices (see Known limits). To get it out of
-the image without mounting anything, [tests/ufs2get.py](tests/ufs2get.py)
-reads a single file out of a UFS2 filesystem:
+The kernel is read off the image's own `0xa5` slice (`hd1a`, with the image
+attached as a second disk), including its `/boot/loader.conf`; the same boot
+from a copy of the kernel on the ESP works too. The no-label case is checked
+separately, with a disk whose `0xa5` slice holds a FAT file system written
+straight into it: the slice shows up as `hd1a`, the probes settle on `dosfs`,
+and a kernel read from it boots.
+
+For poking at such an image from the host,
+[tests/ufs2get.py](tests/ufs2get.py) reads a single file out of a UFS2
+filesystem without mounting it:
 
 ```bash
 python3 tests/ufs2get.py FreeBSD-12.1-RELEASE-amd64-memstick.img     827904 /boot/kernel/kernel kernel     # 827904 = (1601 + 16) * 512,
@@ -738,7 +774,8 @@ netminix build has. Under OVMF in QEMU:
 | bootx64, `boot fs0:fbsd` (the stub, all three variants) | all handoff checks pass, both kernel layouts |
 | bootx64, `boot zfs:/boot/kernel/kernel` | FreeBSD 15.1 to `login:` off the ZFS pool |
 | bootx64, `boot fs0:vmlinuz-virt initrd=...` | Linux 6.18.52 to an initramfs shell |
-| bootx64, `boot fs0:kernel` (FreeBSD 12.1 GENERIC) | pre-13 layout, to the installer's first prompt |
+| bootx64, `boot hd1a:/boot/kernel/kernel` (FreeBSD 12.1) | pre-13 layout, off the image's own `0xa5` slice, to the installer's first prompt |
+| bootx64, `boot hd1a:/netbsd` (bare `0xa5` slice, FAT) | kernel handoff, `EIP=0x00400001` |
 
 The last four are what [tests/fbsdstub/](tests/fbsdstub) and the FreeBSD, ZFS
 and Linux sections above describe; they are re-run together after any change
@@ -775,10 +812,9 @@ add the files to the list in the script.
   firmware memory there is overwritten (with a warning) exactly as
   `loader.efi` does; memory the kernel would miss is refused instead. See the
   FreeBSD section.
-* Only MBR/GPT partitions and NetBSD disklabels are enumerated, not FreeBSD
-  slices with a BSD label inside (MBR type `0xa5`), so a kernel on such a
-  disk has to be reached some other way — the partition code is in a vendored
-  file that this tree does not patch.
+* `src/efiblock.c` is a copy of a vendored file (see the FreeBSD section), so
+  a `make sync` that changes `sys/stand/efiboot/efiblock.c` needs the FreeBSD
+  slice changes re-applied by hand. It is the only such copy.
 * Linux support is x86-64 only and needs a kernel with a 64-bit entry
   point (boot protocol 2.12 or newer); see the Linux section for what is
   left out of the protocol.

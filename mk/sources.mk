@@ -20,8 +20,9 @@ PROP	= common/lib/libprop
 UTIL	= common/lib/libutil
 FDT	= sys/external/bsd/libfdt/dist
 
-# The bootloader itself (Makefile.efiboot: SOURCES).  devopen.c is not here:
-# it is picked by EFIBOOT_ZFS, which needs its own.
+# The bootloader itself (Makefile.efiboot: SOURCES).  devopen.c and efiblock.c
+# are not here: they are picked by EFIBOOT_ZFS and EFIBOOT_FREEBSD, which need
+# their own.
 EFIBOOT_SRCS = \
 	$(EFI)/boot.c \
 	$(EFI)/bootmenu.c \
@@ -37,7 +38,6 @@ EFIBOOT_SRCS = \
 	$(EFI)/efidev.c \
 	$(EFI)/efigetsecs.c \
 	$(EFI)/efifile.c \
-	$(EFI)/efiblock.c \
 	$(EFI)/efirng.c \
 	$(EFI)/efiwatchdog.c \
 	$(EFI)/efigop.c \
@@ -59,9 +59,11 @@ EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
 			  $(FBSD)/stand/libsa/zfs/list.c \
 			  $(FBSD)/lz4/lz4.c
 
-# FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).
+# FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).  src/efiblock.c is the
+# vendored block layer plus FreeBSD slices; see its head comment.
 EFIBOOT_SRCS.freebsd	= src/exec_freebsd.c src/fbsd_module.c \
-			  src/fbsd_conf.c src/freebsd_tramp.S
+			  src/fbsd_conf.c src/freebsd_tramp.S \
+			  src/efiblock.c
 
 # Linux/x86-64 boot support (EFIBOOT_LINUX).
 EFIBOOT_SRCS.linux	= src/exec_linux.c src/linux_tramp.S
