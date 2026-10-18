@@ -146,6 +146,7 @@ out:
 static const struct boot_command local_commands[] = {
 	{ "lspart",	command_lspart,		"lspart" },
 	{ "ps-menu",	command_psmenu,		"ps-menu [timeout]" },
+	{ "show-ps-menu", command_showpsmenu,	"show-ps-menu [{on|off}]" },
 	{ NULL,		NULL,			NULL },
 };
 

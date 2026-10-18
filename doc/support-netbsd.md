@@ -135,6 +135,33 @@ normally needs a `root=` and MINIX a `rootdevname=`, which only that system's
 own configuration has. ps-menu is for getting going; `boot` with arguments is
 for when it needs them.
 
+### With no menu to show, this is what runs
+
+When there is no menu — no `boot.cfg` in any of the three places above, or
+one that defines no `menu=` entries — upstream counts down to `netbsd` on the
+default device, which on a machine with something else installed is a
+countdown to `open netbsd: Invalid argument`. ps-menu runs instead, offering
+what is actually on the disks. It is quiet when there is nothing to offer — a
+machine that boots off the network, or whose disks hold nothing this loader
+recognises, behaves exactly as before — and escaping the menu returns to that
+same auto-boot. A `boot.cfg` with `menu=` entries keeps its own menu, as
+always.
+
+To turn it off:
+
+```
+show-ps-menu=off		in boot.cfg
+show-ps-menu off		at the prompt
+show-ps-menu			says which it is
+```
+
+The default is `on`. `off` restores upstream's countdown through `netbsd`,
+`netbsd.gz`, `onetbsd` and the rest. Reading that line out of `boot.cfg`
+meant taking over the key callback `perform_bootcfg()` is given, which until
+now was `bootmenu.c`'s own; [src/bootcfg.c](../src/bootcfg.c) has a copy of
+it — three keys, `load`, `userconf` and `dtoverlay` — plus this one, and says
+so where a `make sync` will be read.
+
 The commands live in [src/lspart.c](../src/lspart.c) and
 [src/psmenu.c](../src/psmenu.c). `boot.c`'s command
 table is a vendored array that cannot be extended from outside, and

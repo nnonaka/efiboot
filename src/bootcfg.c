@@ -42,10 +42,37 @@
 #include <lib/libsa/bootcfg.h>
 
 #include "bootmenu.h"				/* parsebootconf() */
+#include "lspart.h"				/* psmenu_auto() */
+#include "module.h"
+#ifdef EFIBOOT_FDT
+#include "overlay.h"
+#endif
 
 int	parsebootconf_efiboot(const char *);	/* bootmenu.c, renamed */
 
 #define BOOTCFG_MAXCAND	3
+#define BOOTCFG_MAXSZ	32768		/* as bootmenu.c's parsebootconf() */
+
+/*
+ * The keys perform_bootcfg() does not know itself.  This is bootmenu.c's
+ * do_bootcfg_command(), which is static there, plus "show-ps-menu"; a key
+ * added to the vendored one has to be added here too, which "diff -u
+ * sys/stand/efiboot/bootmenu.c" after a make sync will show.
+ */
+static void
+bootcfg_do_command(const char *cmd, char *arg)
+{
+	if (strcmp(cmd, BOOTCFG_CMD_LOAD) == 0)
+		module_add(arg);
+	else if (strcmp(cmd, BOOTCFG_CMD_USERCONF) == 0)
+		userconf_add(arg);
+#ifdef EFIBOOT_FDT
+	else if (strcmp(cmd, "dtoverlay") == 0)
+		dtoverlay_add(arg);
+#endif
+	else if (strcmp(cmd, "show-ps-menu") == 0)
+		command_showpsmenu(arg);
+}
 
 static bool
 bootcfg_readable(const char *path)
@@ -104,8 +131,8 @@ int
 parsebootconf(const char *conf)
 {
 	char beside[PATH_MAX], ondev[PATH_MAX];
-	const char *cand[BOOTCFG_MAXCAND], *dev;
-	int n = 0, i, j;
+	const char *cand[BOOTCFG_MAXCAND], *dev, *found;
+	int n = 0, i, j, error;
 
 	/* 1. next to the loader, unless boot.c distrusted the fs<N>: form */
 	if (strncmp(conf, "fs", 2) == 0 &&
@@ -122,7 +149,8 @@ parsebootconf(const char *conf)
 	    BOOTCFG_FILENAME) < sizeof(ondev))
 		cand[n++] = ondev;
 
-	for (i = 0; i < n; i++) {
+	found = NULL;
+	for (i = 0; i < n && found == NULL; i++) {
 		for (j = 0; j < i; j++)
 			if (strcmp(cand[i], cand[j]) == 0)
 				break;
@@ -132,9 +160,29 @@ parsebootconf(const char *conf)
 			continue;
 		if (strcmp(cand[i], conf) != 0)
 			printf("boot: config %s\n", cand[i]);
-		return parsebootconf_efiboot(cand[i]);
+		found = cand[i];
 	}
 
-	/* Nothing to read; let the parser report it as it always has. */
-	return parsebootconf_efiboot(conf);
+	/*
+	 * perform_bootcfg() rather than the vendored parsebootconf(), which
+	 * is the same call with a command callback this file cannot reach.
+	 * With nothing found, the missing file is still handed to it, so it
+	 * reports as it always has.
+	 */
+	error = perform_bootcfg(found != NULL ? found : conf, bootcfg_do_command,
+	    BOOTCFG_MAXSZ);
+
+	/*
+	 * No menu to show: no boot.cfg at all, or one that defines no menu=
+	 * entries.  Upstream would now count down to "netbsd" on the default
+	 * device, which on a machine with something else installed is a
+	 * countdown to an error message; offer what is on the disks instead
+	 * (src/psmenu.c), unless show-ps-menu says not to.  That boots and
+	 * never returns, or returns -- nothing recognisable, the user escaped
+	 * the menu, or it is turned off -- and the usual auto-boot follows.
+	 */
+	if (bootcfg_info.nummenu == 0)
+		psmenu_auto();
+
+	return error;
 }

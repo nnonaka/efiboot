@@ -131,6 +131,14 @@ boot: config hd0a:boot.cfg
 `version` still prints upstream's computed path as `Config path`, which is
 the candidate, not necessarily the file that was read.
 
+When there is no menu to show — no `boot.cfg` in any of them, or one with no
+`menu=` entries — `ps-menu` runs: the disks are offered as a numbered menu
+instead of counting down to `netbsd` on a device that may not have one. See
+[ps-menu](doc/support-netbsd.md#ps-menu); it is silent when there is nothing
+to offer, so a netboot or a machine with nothing recognisable on its disks
+behaves as before, and `show-ps-menu=off` (in `boot.cfg`, or as a command)
+turns it off.
+
 ## Layout
 
 ```

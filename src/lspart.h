@@ -27,5 +27,7 @@ bool		part_glob(const char *, const char *, char *, size_t);
 
 /* src/psmenu.c */
 void		command_psmenu(char *);
+void		command_showpsmenu(char *);
+void		psmenu_auto(void);
 
 #endif /* !_EFIBOOT_LSPART_H */

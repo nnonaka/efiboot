@@ -15,6 +15,14 @@
  *
  *	ps-menu [seconds]	default 10
  *
+ * It is also what runs by itself when there is no menu to show -- no
+ * boot.cfg anywhere, or one without menu= entries -- unless turned off with
+ *
+ *	show-ps-menu {on|off}		default on
+ *
+ * as a boot.cfg line or a command.  See psmenu_auto() at the end of this
+ * file and src/bootcfg.c.
+ *
  * What each entry boots:
  *
  *	NetBSD		/netbsd (or /onetbsd)
@@ -44,6 +52,8 @@
 
 #define PSMENU_MAX	9		/* one digit per entry */
 #define PSMENU_TIMEOUT	10
+
+static bool	psmenu_show = true;	/* show-ps-menu */
 
 void	command_boot(char *);		/* boot.c */
 #ifdef EFIBOOT_MULTIBOOT2
@@ -171,27 +181,24 @@ gone:
 	    e->ostype);
 }
 
-void
-command_psmenu(char *arg)
+/*
+ * quiet: say nothing when there is nothing to offer.  That is for the
+ * automatic use below, where a machine that boots off the network or has no
+ * recognisable system on its disks should just carry on as before.
+ */
+static void
+psmenu_run(int timeout, bool quiet)
 {
 	struct psmenu menu;
-	int timeout = PSMENU_TIMEOUT;
 	int i, choice;
 	char c;
-
-	while (*arg == ' ' || *arg == '\t')
-		arg++;
-	if (*arg != '\0') {
-		timeout = atoi(arg);
-		if (timeout < 0)
-			timeout = PSMENU_TIMEOUT;
-	}
 
 	memset(&menu, 0, sizeof(menu));
 	efi_block_foreach_part(psmenu_collect, &menu);
 
 	if (menu.n == 0) {
-		printf("ps-menu: nothing to boot; try lspart\n");
+		if (!quiet)
+			printf("ps-menu: nothing to boot; try lspart\n");
 		return;
 	}
 
@@ -223,4 +230,60 @@ command_psmenu(char *arg)
 	}
 
 	psmenu_boot(&menu.entry[choice - 1]);
+}
+
+void
+command_psmenu(char *arg)
+{
+	int timeout = PSMENU_TIMEOUT;
+
+	while (*arg == ' ' || *arg == '\t')
+		arg++;
+	if (*arg != '\0') {
+		timeout = atoi(arg);
+		if (timeout < 0)
+			timeout = PSMENU_TIMEOUT;
+	}
+
+	psmenu_run(timeout, false);
+}
+
+/*
+ * show-ps-menu {on|off}, as a command or a boot.cfg line.  With no argument
+ * it says which it is.
+ */
+void
+command_showpsmenu(char *arg)
+{
+	while (*arg == ' ' || *arg == '\t')
+		arg++;
+
+	if (strcmp(arg, "on") == 0 || strcmp(arg, "yes") == 0 ||
+	    strcmp(arg, "1") == 0)
+		psmenu_show = true;
+	else if (strcmp(arg, "off") == 0 || strcmp(arg, "no") == 0 ||
+	    strcmp(arg, "0") == 0)
+		psmenu_show = false;
+	else if (*arg != '\0') {
+		printf("show-ps-menu: %s: want on or off\n", arg);
+		return;
+	}
+
+	if (*arg == '\0')
+		printf("show-ps-menu is %s\n", psmenu_show ? "on" : "off");
+}
+
+/*
+ * When there is no menu to show (src/bootcfg.c), this is what the loader
+ * does instead of counting down to "netbsd" on a device that may not have
+ * one.  Silent when there is nothing to offer, and it returns if the user
+ * escapes the menu, so the usual auto-boot still follows.
+ */
+void
+psmenu_auto(void)
+{
+	if (!psmenu_show)
+		return;
+
+	psmenu_run(PSMENU_TIMEOUT, true);
 }
