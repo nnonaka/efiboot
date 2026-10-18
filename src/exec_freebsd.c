@@ -21,9 +21,21 @@
  * physical address kernphys, and the page tables map KERNBASE+2MiB ->
  * kernphys, so loader address a sits at physical a + (kernphys - KERNLOAD).
  *
- * Not implemented: loadable modules (.ko), the legacy non-relocatable layout
- * (FreeBSD 12 and older), vmap of the EFI runtime (the kernel copes, see
- * efi_disable_vmap), and the framebuffer and splash metadata.
+ * Two layouts, as loader.efi's copy_staging switch picks between:
+ *
+ *	FreeBSD 13 and newer export a "kernphys" symbol, which says the kernel
+ *	can run wherever it was put, so it is loaded at a physical address the
+ *	firmware was willing to give us and kernphys is that address.
+ *
+ *	Older kernels (12 and down) compute physical addresses as virtual minus
+ *	KERNBASE, so they have to run at KERNLOAD, which the firmware will not
+ *	allocate while boot services are up.  They are loaded into the same
+ *	staging area and the trampoline copies the whole thing down to 2MiB
+ *	after ExitBootServices, with kernphys = KERNLOAD, which makes the page
+ *	tables below an identity map for the kernel.
+ *
+ * Not implemented: the framebuffer splash metadata, and module dependency
+ * resolution (see src/fbsd_module.c).
  */
 
 #include <sys/param.h>
@@ -48,6 +60,10 @@
 #error FreeBSD boot support is amd64 only
 #endif
 
+/*
+ * Where a loader space address is *right now*, i.e. in the staging area.  For
+ * a pre-13 kernel that is not where it will be when the kernel runs.
+ */
 void *
 fbsd_phys(struct fbsd_kernel *k, uint64_t loaderaddr)
 {
@@ -285,6 +301,129 @@ fbsd_load_symbols(struct fbsd_kernel *k, int fd, const Elf64_Ehdr *eh)
 
 out:
 	dealloc(sh, shsz);
+}
+
+/*
+ * Does the kernel export "kernphys"?  That is how FreeBSD's loader tells a
+ * relocatable kernel from one that has to run at KERNLOAD --
+ * stand/common/load_elf.c:is_kernphys_relocatable(), which looks the symbol up
+ * as an STT_OBJECT.  The symbol table has already been copied after the image
+ * as [size][symtab][size][strtab], so look there rather than reading the file
+ * again.  No symbols means no answer, and loader.efi treats that as "not
+ * relocatable" too: the copy works either way, it just needs low memory.
+ */
+static bool
+fbsd_kernphys_exported(struct fbsd_kernel *k)
+{
+	const Elf64_Sym *sym;
+	const char *str;
+	uint64_t addr, symsz, strsz;
+	size_t i, nsym;
+
+	if (k->ssym == 0 || k->esym <= k->ssym)
+		return false;
+
+	addr = k->ssym;
+	memcpy(&symsz, fbsd_phys(k, addr), sizeof(symsz));
+	sym = fbsd_phys(k, addr + sizeof(symsz));
+	addr = MOD_ALIGN(addr + sizeof(symsz) + symsz);
+	if (addr + sizeof(strsz) >= k->esym)
+		return false;
+	memcpy(&strsz, fbsd_phys(k, addr), sizeof(strsz));
+	str = fbsd_phys(k, addr + sizeof(strsz));
+	if (addr + sizeof(strsz) + strsz > k->esym)
+		return false;
+
+	nsym = symsz / sizeof(*sym);
+	for (i = 0; i < nsym; i++) {
+		if (ELF_ST_TYPE(sym[i].st_info) != STT_OBJECT)
+			continue;
+		if (sym[i].st_name == 0 ||
+		    sym[i].st_name + sizeof("kernphys") > strsz)
+			continue;
+		if (memcmp(str + sym[i].st_name, "kernphys",
+		    sizeof("kernphys")) == 0)
+			return true;
+	}
+
+	return false;
+}
+
+/*
+ * Will [start, end) be ours once boot services are gone?  A pre-13 kernel is
+ * copied to a fixed physical address, so this is the one range that cannot be
+ * negotiated with the firmware; loader.efi checks the same thing in
+ * efi_verify_staging_size().
+ */
+static bool
+fbsd_range_free(EFI_MEMORY_DESCRIPTOR *memmap, UINTN mapsz, UINTN descsize,
+    uint64_t start, uint64_t end)
+{
+	EFI_MEMORY_DESCRIPTOR *desc;
+	uint64_t dstart, dend, covered;
+	UINTN i, ndesc;
+
+	ndesc = mapsz / descsize;
+	covered = 0;
+	for (i = 0; i < ndesc; i++) {
+		desc = (EFI_MEMORY_DESCRIPTOR *)((char *)memmap + i * descsize);
+		dstart = desc->PhysicalStart;
+		dend = dstart + (uint64_t)desc->NumberOfPages * EFI_PAGE_SIZE;
+		if (dend <= start || dstart >= end)
+			continue;
+
+		switch (desc->Type) {
+		case EfiLoaderCode:
+		case EfiLoaderData:
+		case EfiBootServicesCode:
+		case EfiBootServicesData:
+		case EfiConventionalMemory:
+			break;
+		default:
+			printf("boot: physical 0x%llx is in use by the "
+			    "firmware (EFI memory type %u)\n",
+			    (unsigned long long)dstart,
+			    (unsigned)desc->Type);
+			return false;
+		}
+
+		covered += (dend < end ? dend : end) -
+		    (dstart > start ? dstart : start);
+	}
+
+	if (covered != end - start) {
+		printf("boot: physical 0x%llx-0x%llx is not all memory\n",
+		    (unsigned long long)start, (unsigned long long)end);
+		return false;
+	}
+
+	return true;
+}
+
+static bool
+fbsd_overlaps(uint64_t start, uint64_t len, uint64_t ostart, uint64_t olen)
+{
+	return start < ostart + olen && ostart < start + len;
+}
+
+/*
+ * Give back what was allocated for a boot that is not going to happen -- a
+ * failed "boot" command returns to the menu, where the user may well try
+ * another kernel, and the staging area is tens of megabytes.
+ */
+static void
+fbsd_unload(EFI_PHYSICAL_ADDRESS stagebase, size_t stagesz, uint64_t ptphys,
+    void *tramp, UINTN tramppages)
+{
+	if (tramp != NULL)
+		uefi_call_wrapper(BS->FreePages, 2,
+		    (EFI_PHYSICAL_ADDRESS)(uintptr_t)tramp, tramppages);
+	if (ptphys != 0)
+		uefi_call_wrapper(BS->FreePages, 2,
+		    (EFI_PHYSICAL_ADDRESS)ptphys, 9);
+	if (stagebase != 0)
+		uefi_call_wrapper(BS->FreePages, 2, stagebase,
+		    EFI_SIZE_TO_PAGES(stagesz));
 }
 
 /*
@@ -560,6 +699,7 @@ int
 exec_freebsd(const char *fname, const char *args)
 {
 	struct fbsd_kernel k;
+	struct fbsd_copy copy, *copyp;
 	struct fbsd_efi_fb efifb;
 	struct fbsd_efi_map_header *efihdr;
 	EFI_MEMORY_DESCRIPTOR *memmap;
@@ -569,6 +709,7 @@ exec_freebsd(const char *fname, const char *args)
 	UINTN nentries, mapkey, descsize, mapsz, tramppages;
 	UINT32 descver;
 	uint64_t *pt4, *pt3_l, *pt3_u, *pt2_l, *pt2_u;
+	EFI_PHYSICAL_ADDRESS stagebase = 0;
 	uint64_t ptphys, modulep, kernend, fwhandle, envp, blobsz;
 	void *tramp, *vmap;
 	size_t i;
@@ -587,11 +728,6 @@ exec_freebsd(const char *fname, const char *args)
 		return EIO;
 	}
 
-	/*
-	 * Only the relocatable layout (FreeBSD 13 and newer, which exports a
-	 * "kernphys" symbol) is supported; older kernels must be loaded at
-	 * physical 2MiB with a different page table setup.
-	 */
 	k.kstart = FBSD_KERNLOAD;
 	k.kend = k.kstart;
 
@@ -625,13 +761,19 @@ exec_freebsd(const char *fname, const char *args)
 		return ENOMEM;
 	}
 
-	/* The kernel builds 2MiB mappings, so its base has to be aligned. */
-	k.kernphys = ((uint64_t)addr + FBSD_NBPDR - 1) & ~(uint64_t)(FBSD_NBPDR - 1);
-	k.offset = k.kernphys - k.kstart;
+	/*
+	 * The staging area.  The kernel builds 2MiB mappings, so its base has
+	 * to be aligned; kernphys stays provisional until the symbols say
+	 * which layout this kernel wants.
+	 */
+	stagebase = addr;
+	k.stage = ((uint64_t)addr + FBSD_NBPDR - 1) & ~(uint64_t)(FBSD_NBPDR - 1);
+	k.offset = k.stage - k.kstart;
+	k.kernphys = k.stage;
 
 	printf("Loading %s at 0x%llx (phys 0x%llx)\n", fname,
 	    (unsigned long long)(FBSD_KERNBASE + k.kstart),
-	    (unsigned long long)k.kernphys);
+	    (unsigned long long)k.stage);
 
 	error = fbsd_load_image(&k, fd, &eh);
 	if (error != 0) {
@@ -642,6 +784,19 @@ exec_freebsd(const char *fname, const char *args)
 	fbsd_load_symbols(&k, fd, &eh);
 	close(fd);
 	k.entry = eh.e_entry;
+
+	/*
+	 * A kernel that does not export "kernphys" has to run at KERNLOAD, so
+	 * the page tables become an identity map for it and the trampoline
+	 * moves the staging area down there at the very end.
+	 */
+	k.legacy = !fbsd_kernphys_exported(&k);
+	if (k.legacy) {
+		k.kernphys = FBSD_KERNLOAD;
+		printf("boot: pre-13 kernel, staged here and moved to "
+		    "physical 0x%llx at handoff\n",
+		    (unsigned long long)FBSD_KERNLOAD);
+	}
 
 #ifdef EFIBOOT_ZFS
 	k.zfsroot = efi_zfs_rootfs() != NULL;
@@ -748,14 +903,55 @@ exec_freebsd(const char *fname, const char *args)
 	kernend = MD_ALIGN(modulep + blobsz);
 	k.kernend = kernend;
 
+	if (k.modulep > 0xffffffffULL || kernend > 0xffffffffULL) {
+		printf("boot: metadata above 4GB, kernel cannot reach it\n");
+		fbsd_unload(stagebase, k.allocsz, ptphys, tramp, tramppages);
+		return ENOMEM;
+	}
+
+	/*
+	 * The staging copy, for a kernel that has to run at KERNLOAD.  Its
+	 * destination is low memory that the firmware is still using, so it
+	 * can only be checked, not reserved -- and the trampoline, its stack
+	 * and the page tables have to be outside it, since they are used after
+	 * the copy has overwritten whatever was there.
+	 */
+	copyp = NULL;
+	if (k.legacy && k.stage != k.kstart) {
+		copy.dst = k.kstart;
+		copy.src = k.stage;
+		copy.len = kernend - k.kstart;
+		copyp = &copy;
+
+		error = ENOMEM;
+		if (k.stage < k.kstart)
+			printf("boot: staging area below 0x%llx\n",
+			    (unsigned long long)k.kstart);
+		else if (!fbsd_range_free(memmap, mapsz, descsize, copy.dst,
+		    copy.dst + copy.len))
+			printf("boot: this kernel has to run at physical "
+			    "0x%llx-0x%llx, which the firmware does not "
+			    "leave free\n", (unsigned long long)copy.dst,
+			    (unsigned long long)(copy.dst + copy.len));
+		else if (fbsd_overlaps(ptphys, 9 * EFI_PAGE_SIZE, copy.dst,
+		    copy.len) ||
+		    fbsd_overlaps((uint64_t)(uintptr_t)tramp,
+		    (uint64_t)tramppages * EFI_PAGE_SIZE, copy.dst, copy.len))
+			printf("boot: the trampoline is inside the kernel's "
+			    "own memory\n");
+		else
+			error = 0;
+
+		if (error != 0) {
+			fbsd_unload(stagebase, k.allocsz, ptphys, tramp,
+			    tramppages);
+			return error;
+		}
+	}
+
 	printf("Starting FreeBSD at 0x%llx (modulep 0x%llx, kernend 0x%llx)\n",
 	    (unsigned long long)k.entry, (unsigned long long)modulep,
 	    (unsigned long long)kernend);
-
-	if (k.modulep > 0xffffffffULL || kernend > 0xffffffffULL) {
-		printf("boot: metadata above 4GB, kernel cannot reach it\n");
-		return ENOMEM;
-	}
 
 	/* No EFI or console calls from here on. */
 	status = uefi_call_wrapper(BS->ExitBootServices, 2, IH, mapkey);
@@ -781,7 +977,7 @@ exec_freebsd(const char *fname, const char *args)
 
 	((freebsd_tramp_fn)tramp)((uint64_t)(uintptr_t)tramp +
 	    tramppages * EFI_PAGE_SIZE - 8, kernend, modulep, ptphys,
-	    k.entry);
+	    k.entry, copyp);
 
 	/* NOTREACHED */
 	panic("exec_freebsd: trampoline returned");

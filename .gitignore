@@ -9,3 +9,5 @@ vers.c
 # session state from the Remember plugin, not part of the project
 .remember/
 tests/fbsdstub/kernel.stub
+tests/fbsdstub/kernel.stub.reloc
+tests/fbsdstub/kernel.stub.big

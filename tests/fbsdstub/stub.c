@@ -7,6 +7,11 @@
  * Everything is reported, and the invariants the real kernel depends on are
  * checked explicitly, so a failure here says which part of the handoff is
  * wrong.
+ *
+ * Built twice: without STUB_KERNPHYS it has no "kernphys" symbol and so
+ * stands in for a pre-13 kernel, which the loader must copy down to physical
+ * KERNLOAD; with it, for a relocatable one, which may run where it was
+ * loaded.
  */
 
 typedef unsigned char		uint8_t;
@@ -117,6 +122,30 @@ mdname(uint32_t type)
 	}
 }
 
+#ifdef STUB_KERNPHYS
+/*
+ * The symbol a FreeBSD 13 or newer kernel exports to say it can run at any
+ * 2MiB aligned physical address.  Only its presence in .symtab matters.
+ */
+uint64_t kernphys;
+#endif
+
+#ifdef STUB_BIG
+/*
+ * 4MiB of .data with markers at both ends and in the middle, so that a
+ * multi-megabyte staging copy -- and in particular its last quadword -- is
+ * checked rather than assumed.
+ */
+#define BIGWORDS	(4 * 1024 * 1024 / 8)
+uint64_t bigdata[BIGWORDS] = {
+	[0]			= 0x1111111111111111ULL,
+	[1]			= 0x2222222222222222ULL,
+	[BIGWORDS / 2]		= 0x3333333333333333ULL,
+	[BIGWORDS - 2]		= 0x4444444444444444ULL,
+	[BIGWORDS - 1]		= 0x5555555555555555ULL,
+};
+#endif
+
 static int fails;
 
 static void
@@ -145,6 +174,7 @@ stub_main(uint32_t modulep, uint32_t kernend)
 	uint64_t v, md_kernend = 0, md_modulep = 0, md_envp = 0;
 	uint64_t ssym = 0, esym = 0, fw = 0;
 	int nname = 0, nmd = 0, haveend = 0, havemap = 0, havearch = 0;
+	int atkernload;
 
 	puts("\nSTUB: FreeBSD-like kernel entered\n");
 	puts("  modulep "); puthex(modulep);
@@ -256,6 +286,16 @@ stub_main(uint32_t modulep, uint32_t kernend)
 		putc('\n');
 	}
 
+	/*
+	 * Where the image really ended up.  Both layouts map the low 4GB 1:1,
+	 * so the same bytes seen through the low mapping and through KERNBASE
+	 * mean the image is at physical KERNLOAD.
+	 */
+	atkernload = *(const uint64_t *)(KERNBASE + 0x200000) ==
+	    *(const uint64_t *)(0x200000ULL) &&
+	    *(const uint64_t *)(KERNBASE + 0x200100) ==
+	    *(const uint64_t *)(0x200100ULL);
+
 	puts("checks:\n");
 	check("metadata list terminated", haveend);
 	check("exactly one module (the kernel)", nname == 1);
@@ -272,6 +312,21 @@ stub_main(uint32_t modulep, uint32_t kernend)
 	check("symbols loaded (ssym < esym)", ssym != 0 && ssym < esym);
 	check("kernel text mapped at KERNBASE+2M",
 	    *(const uint32_t *)(KERNBASE + 0x200000) != 0);
+#ifdef STUB_KERNPHYS
+	check("relocatable kernel: kernphys exported", 1);
+	puts(atkernload ? "  info   loaded at physical 2MiB\n" :
+	    "  info   loaded above 2MiB, where the firmware had room\n");
+#else
+	check("pre-13 kernel: image is at physical 2MiB", atkernload);
+#endif
+#ifdef STUB_BIG
+	check("4MiB of data survived the copy",
+	    bigdata[0] == 0x1111111111111111ULL &&
+	    bigdata[1] == 0x2222222222222222ULL &&
+	    bigdata[BIGWORDS / 2] == 0x3333333333333333ULL &&
+	    bigdata[BIGWORDS - 2] == 0x4444444444444444ULL &&
+	    bigdata[BIGWORDS - 1] == 0x5555555555555555ULL);
+#endif
 
 	puts(fails == 0 ? "STUB: ALL CHECKS PASSED\n" :
 	    "STUB: SOME CHECKS FAILED\n");

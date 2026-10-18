@@ -251,6 +251,33 @@ boot fs0:/boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2
 Addressing follows FreeBSD: the kernel is told "loader space" addresses, for
 which `KERNBASE + addr` is a valid kernel virtual address.
 
+Which physical address the kernel runs at depends on its age, the way
+`loader.efi`'s `copy_staging` switch does:
+
+* **FreeBSD 13 and newer** export a `kernphys` symbol, meaning the kernel can
+  run wherever it was put. It is loaded at an address the firmware was willing
+  to give out, and the top 2GB mapping points there.
+* **FreeBSD 12 and older** compute physical addresses as virtual minus
+  `KERNBASE`, so the image has to be at physical 2MiB — an address the
+  firmware will not hand out while boot services are up, since it is using it.
+  Such a kernel is loaded into the same staging area, and
+  [src/freebsd_tramp.S](src/freebsd_tramp.S) copies the whole thing (image,
+  symbols, environment, metadata) down to 2MiB after `ExitBootServices()`
+  before switching page tables, which is what 12.x's own
+  `amd64_tramp_inline` does. `kernphys` is then 2MiB, which makes the page
+  tables an identity map for the kernel.
+
+The copy destination is the one allocation that cannot be negotiated with the
+firmware, so it is checked against the memory map first: every page of
+`[2MiB, kernend)` has to be conventional, loader or boot-services memory, all
+of which is ours once boot services are gone. If the firmware keeps something
+else there, the boot is refused with the range printed rather than attempted
+— and that is a real limit of the old layout, not of this loader (it is why
+FreeBSD made the kernel relocatable in 13; `loader.efi` caps its staging area
+to the same contiguous run in `efi_verify_staging_size()`). The trampoline,
+its stack and the page tables are checked to be outside the destination too,
+since they are used after the copy.
+
 Modules are preloaded the way `loader.efi` does it: `/boot/loader.conf` next
 to the kernel is read, every `<name>_load="YES"` line loads
 `/boot/kernel/<name>.ko`, and the rest of the file becomes kernel
@@ -283,10 +310,9 @@ or a FreeBSD ABI note), and calls either that path, the Linux one, or the
 vendored loader.
 
 Not implemented: module dependency resolution, `/boot/defaults/loader.conf`
-and loader.conf's shell syntax beyond plain `name="value"` lines, the pre-13
-non-relocatable kernel layout, and the splash/font metadata. i386 FreeBSD
-kernels are not supported, hence `EFIBOOT_FREEBSD=no` for bootia32 (the build
-refuses `yes` there).
+and loader.conf's shell syntax beyond plain `name="value"` lines, and the
+splash/font metadata. i386 FreeBSD kernels are not supported, hence
+`EFIBOOT_FREEBSD=no` for bootia32 (the build refuses `yes` there).
 
 ### Verified with a real kernel
 
@@ -334,10 +360,22 @@ exactly the way `locore.S` is. It walks the metadata blob, prints it to COM1
 and checks the invariants the real kernel depends on:
 
 ```
-make -C tests/fbsdstub                     # build kernel.stub
+make -C tests/fbsdstub                     # three variants, see below
 make esp && cp tests/fbsdstub/kernel.stub build/bootx64/esp/fbsd
 make qemu                                  # then: boot fs0:fbsd
 ```
+
+It is built three ways, to cover both layouts:
+
+| variant | stands in for | the extra check |
+| --- | --- | --- |
+| `kernel.stub` | a pre-13 kernel (no `kernphys` symbol) | the image is at physical 2MiB, i.e. the staging copy happened and landed right |
+| `kernel.stub.reloc` | FreeBSD 13+ (exports `kernphys`) | reports where it was loaded; no copy is expected |
+| `kernel.stub.big` | a pre-13 kernel with 4MiB of `.data` | markers at both ends and in the middle of those 4MiB survived the copy |
+
+The physical address is checked from inside the stub by comparing the bytes
+at `KERNBASE+2MiB` with the ones at virtual `2MiB`: both layouts map the low
+4GB 1:1, so the two agreeing means the image really is at 2MiB.
 
 Booting it under OVMF prints
 
@@ -374,10 +412,34 @@ memory map. The same stub also boots over the firmware's TFTP
 (`boot net0:fbsd`), and detection by ELF note alone (OS/ABI left as System V)
 works too.
 
+All three variants pass every check under OVMF, which is as far as the pre-13
+layout could be taken here: no FreeBSD 12 binary was reachable to test
+against (`archive.freebsd.org` is unreachable from this network and the
+mirrors have dropped 12.x), so what a real pre-13 kernel exercises beyond the
+stub is its own code, not this loader's. A real 15.1 kernel with the
+`kernphys` entry in its `.symtab` renamed — which is exactly what a pre-13
+kernel looks like to the loader — is detected as pre-13 and then correctly
+refused on this firmware:
+
+```
+Loading fs0:kernel12 at 0xffffffff80200000 (phys 0x76a00000)
+boot: pre-13 kernel, staged here and moved to physical 0x200000 at handoff
+boot: physical 0x800000 is in use by the firmware (EFI memory type 10)
+boot: this kernel has to run at physical 0x200000-0x2555000, which the firmware does not leave free
+```
+
+This OVMF build keeps about 1MB of ACPI NVS at 8MiB, so only 6MiB is
+contiguously free from 2MiB — enough for the stubs, not for a 29MB GENERIC.
+`loader.efi` hits the same wall on the same firmware (its staging area would
+be capped to those 6MiB), which is the fragmentation that FreeBSD 13's
+relocatable kernel was for.
+
 Regression checked in the same round: a MINIX/multiboot2 kernel still boots
-through the hook (`EIP=0x00400001` at its entry point), and bootia32,
-`EFIBOOT_NET=libsa`, `WERROR=yes` on both targets, `EFIBOOT_FREEBSD=no` and
-`EFIBOOT_FDT=yes EFIBOOT_MINIX=yes` all build clean.
+through the hook (`EIP=0x00400001` at its entry point), FreeBSD 15.1 still
+boots to multi-user off ZFS (i.e. a real kernel is still recognised as
+relocatable), Linux still boots, and bootia32, `EFIBOOT_NET=libsa`,
+`WERROR=yes` on both targets, `EFIBOOT_FREEBSD=no` and `EFIBOOT_FDT=yes
+EFIBOOT_MINIX=yes` all build clean.
 
 ## ZFS
 
@@ -635,7 +697,7 @@ netminix build has. Under OVMF in QEMU:
 | bootx64 `EFIBOOT_NET=libsa`, same TFTP boot | kernel handoff, `EIP=0x00400001` |
 | bootia32, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
 | bootia32, network | this distro's `OVMF32_CODE_4M.fd` has no network stack at all — the libsa backend fails the same way, so it is the firmware, not the port |
-| bootx64, `boot fs0:fbsd` (the stub) | all 11 handoff checks pass |
+| bootx64, `boot fs0:fbsd` (the stub, all three variants) | all handoff checks pass, both kernel layouts |
 | bootx64, `boot zfs:/boot/kernel/kernel` | FreeBSD 15.1 to `login:` off the ZFS pool |
 | bootx64, `boot fs0:vmlinuz-virt initrd=...` | Linux 6.18.52 to an initramfs shell |
 
@@ -669,6 +731,10 @@ add the files to the list in the script.
 ## Known limits
 
 * FreeBSD support is amd64 only, and module dependencies are not resolved.
+* A pre-13 FreeBSD kernel can only be booted where the firmware leaves
+  `[2MiB, kernend)` free, since that is where such a kernel has to run; on
+  firmware that reserves low memory (this OVMF build does, at 8MiB) only a
+  small one fits. FreeBSD's own loader has the same limit.
 * Linux support is x86-64 only and needs a kernel with a 64-bit entry
   point (boot protocol 2.12 or newer); see the Linux section for what is
   left out of the protocol.

@@ -96,6 +96,18 @@ struct fbsd_md {
 
 #define FBSD_MAXMODULES	8
 
+/*
+ * A pre-13 kernel has to run at physical FBSD_KERNLOAD, which the firmware
+ * will not hand out while boot services are up.  It is loaded into a staging
+ * area instead and the trampoline copies it down, as loader.efi's
+ * efi_copy_finish() does.  len is a multiple of 8 and dst < src.
+ */
+struct fbsd_copy {
+	uint64_t	dst;
+	uint64_t	src;
+	uint64_t	len;
+};
+
 /* A preloaded module (src/fbsd_module.c). */
 struct fbsd_module {
 	const char	*path;		/* as the user named it */
@@ -115,14 +127,16 @@ struct fbsd_kernel {
 	uint64_t	modulep;
 	uint64_t	kernend;
 	/* physical */
-	uint64_t	kernphys;	/* where kstart really is */
-	uint64_t	offset;		/* kernphys - kstart */
+	uint64_t	stage;		/* where kstart is while loading */
+	uint64_t	kernphys;	/* where kstart is once the kernel runs */
+	uint64_t	offset;		/* stage - kstart */
 	uint64_t	entry;		/* ELF entry (virtual) */
 	size_t		allocsz;
 	const char	*name;
 	const char	*args;
 	int		howto;
 	bool		zfsroot;	/* booted off ZFS */
+	bool		legacy;		/* pre-13: must run at FBSD_KERNLOAD */
 	struct fbsd_md	md[MAXMD];
 	int		nmd;
 	struct fbsd_module mod[FBSD_MAXMODULES];
@@ -147,7 +161,7 @@ int	EFIBOOT_EXEC_NETBSD_IMPL(const char *, const char *);
 
 /* src/freebsd_tramp.S */
 typedef void (*freebsd_tramp_fn)(uint64_t, uint64_t, uint64_t, uint64_t,
-	    uint64_t);
+	    uint64_t, const struct fbsd_copy *);
 extern uintptr_t	freebsd_tramp;
 extern uint32_t		freebsd_tramp_size;
 
