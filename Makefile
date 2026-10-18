@@ -24,6 +24,7 @@
 #		EFIBOOT_NET=uefi|libsa		firmware DHCP/TFTP, or libsa's
 #						own IP stack over SNP
 #		EFIBOOT_FREEBSD=yes|no		boot FreeBSD/amd64 kernels too
+#		EFIBOOT_LINUX=yes|no		boot Linux/x86-64 kernels too
 #		EFIBOOT_ZFS=yes|no		read ZFS pools (zfs:pool/ds:/path)
 #		EFIBOOT_TIMEOUT=5		boot menu timeout
 #		EFIBOOT_DEBUG=yes|no		-DEFIBOOT_DEBUG
@@ -96,28 +97,6 @@ ifeq ($(EFIBOOT_DEBUG),yes)
 OPT_CPPFLAGS	+= -DEFIBOOT_DEBUG
 endif
 
-#	ZFS.  src/devopen.c replaces the vendored one so that "zfs:..." paths
-#	reach the reader; the vendored copy is left out of the build.
-ifeq ($(EFIBOOT_ZFS),yes)
-PROG_SRCS	+= $(EFIBOOT_SRCS.zfs)
-ZFS_OBJS	 = $(call toobj,$(EFIBOOT_SRCS.zfs))
-OPT_CPPFLAGS	+= -DEFIBOOT_ZFS -Isrc
-else
-PROG_SRCS	+= $(EFI)/devopen.c
-endif
-
-#	Booting a FreeBSD/amd64 kernel.  src/exec_fbsd_hook.c provides
-#	exec_netbsd() and dispatches, so the vendored exec.c is renamed out of
-#	the way instead of being edited.
-ifeq ($(EFIBOOT_FREEBSD),yes)
-ifneq ($(TARGET),bootx64)
-$(error EFIBOOT_FREEBSD=yes needs TARGET=bootx64 (amd64 kernels only))
-endif
-PROG_SRCS	+= $(EFIBOOT_SRCS.freebsd)
-OPT_CPPFLAGS	+= -DEFIBOOT_FREEBSD \
-		   -DEFIBOOT_EXEC_NETBSD_IMPL=exec_netbsd_efiboot
-endif
-
 #	Network backend.  "uefi" hands DHCP and TFTP to the firmware's
 #	EFI_PXE_BASE_CODE protocol and leaves libsa's IP stack out of the
 #	image; "libsa" is the upstream configuration.
@@ -130,6 +109,40 @@ LIBSA_SRCS	+= $(LIBSA_SRCS.net)
 OPT_CPPFLAGS	+= -DSUPPORT_BOOTP -DSUPPORT_DHCP -DSUPPORT_TFTP
 else
 $(error EFIBOOT_NET must be uefi or libsa (got '$(EFIBOOT_NET)'))
+endif
+
+#	ZFS.  src/devopen.c replaces the vendored one so that "zfs:..." paths
+#	reach the reader; the vendored copy is left out of the build.
+ifeq ($(EFIBOOT_ZFS),yes)
+PROG_SRCS	+= $(EFIBOOT_SRCS.zfs)
+ZFS_OBJS	 = $(call toobj,$(EFIBOOT_SRCS.zfs))
+OPT_CPPFLAGS	+= -DEFIBOOT_ZFS -Isrc
+else
+PROG_SRCS	+= $(EFI)/devopen.c
+endif
+
+#	Booting other systems.  src/exec_hook.c provides exec_netbsd() and
+#	dispatches on what the file turns out to be, so the vendored exec.c is
+#	renamed out of the way rather than edited.
+ifeq ($(EFIBOOT_FREEBSD),yes)
+ifneq ($(TARGET),bootx64)
+$(error EFIBOOT_FREEBSD=yes needs TARGET=bootx64 (amd64 kernels only))
+endif
+PROG_SRCS	+= $(EFIBOOT_SRCS.freebsd)
+OPT_CPPFLAGS	+= -DEFIBOOT_FREEBSD
+endif
+
+ifeq ($(EFIBOOT_LINUX),yes)
+ifneq ($(TARGET),bootx64)
+$(error EFIBOOT_LINUX=yes needs TARGET=bootx64 (x86-64 kernels only))
+endif
+PROG_SRCS	+= $(EFIBOOT_SRCS.linux)
+OPT_CPPFLAGS	+= -DEFIBOOT_LINUX
+endif
+
+ifneq ($(EFIBOOT_FREEBSD)$(EFIBOOT_LINUX),nono)
+PROG_SRCS	+= $(EFIBOOT_SRCS.exechook)
+OPT_CPPFLAGS	+= -DEFIBOOT_EXEC_NETBSD_IMPL=exec_netbsd_efiboot
 endif
 
 KERN_SRCS	= $(LIBKERN_SRCS) $(LIBKERN_ARCH_SRCS) $(COMPILER_RT_SRCS)
@@ -253,8 +266,8 @@ $(ZFS_OBJS):	XCFLAGS = -Wno-missing-prototypes -Wno-unused-function \
 			  -Wno-maybe-uninitialized -Wno-error
 endif
 
-ifeq ($(EFIBOOT_FREEBSD),yes)
-#	src/exec_fbsd_hook.c is the exec_netbsd() the rest of efiboot calls;
+ifneq ($(EFIBOOT_FREEBSD)$(EFIBOOT_LINUX),nono)
+#	src/exec_hook.c is the exec_netbsd() the rest of efiboot calls;
 #	rename the vendored one it falls back to.
 $(call toobj,$(EFI)/exec.c):	XCPPFLAGS = -Dexec_netbsd=exec_netbsd_efiboot
 endif
@@ -431,7 +444,8 @@ help:
 	    "EFIBOOT_MULTIBOOT2=$(EFIBOOT_MULTIBOOT2)" \
 	    "EFIBOOT_FDT=$(EFIBOOT_FDT) EFIBOOT_MINIX=$(EFIBOOT_MINIX)" \
 	    "EFIBOOT_NET=$(EFIBOOT_NET)" \
-	    "EFIBOOT_FREEBSD=$(EFIBOOT_FREEBSD) EFIBOOT_ZFS=$(EFIBOOT_ZFS)"
+	    "EFIBOOT_FREEBSD=$(EFIBOOT_FREEBSD) EFIBOOT_LINUX=$(EFIBOOT_LINUX)" \
+	    "EFIBOOT_ZFS=$(EFIBOOT_ZFS)"
 	@echo "gnu-efi:   $(shell sed -n 's/^version:[[:space:]]*/version /p' \
 	    $(TOPDIR)/sys/external/bsd/gnu-efi/VERSION 2>/dev/null)"
 	@echo "rules:     all esp qemu clean cleandir sync update-gnu-efi" \

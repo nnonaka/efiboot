@@ -1,7 +1,7 @@
 /*
  * FreeBSD/amd64 boot support.
  *
- * exec_netbsd() in src/exec_fbsd_hook.c looks at the file first and sends
+ * exec_netbsd() in src/exec_hook.c looks at the file first and sends
  * FreeBSD kernels here; everything else goes to efiboot's own loader.
  */
 

@@ -19,7 +19,7 @@ Sources:
   netminix (which still carries 3.0.14). Update it with
   `make update-gnu-efi`; the pinned version is recorded in
   [sys/external/bsd/gnu-efi/VERSION](sys/external/bsd/gnu-efi/VERSION) and the
-  two local changes live in [patches/gnu-efi/](patches/gnu-efi).
+  local changes live in [patches/gnu-efi/](patches/gnu-efi).
 
 [ncroxon/gnu-efi]: https://github.com/ncroxon/gnu-efi
 
@@ -78,6 +78,7 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | `EFIBOOT_NET` | `uefi` | `uefi`: DHCP and TFTP done by the firmware; `libsa`: upstream's own IP stack over SNP |
 | `EFIBOOT_FREEBSD` | `yes` (bootx64) | boot FreeBSD/amd64 kernels as well; `no` on bootia32 |
 | `EFIBOOT_ZFS` | `yes` (bootx64) | read ZFS pools (`zfs:pool/dataset:/path`); `no` on bootia32 |
+| `EFIBOOT_LINUX` | `yes` (bootx64) | boot Linux/x86-64 kernels as well; `no` on bootia32 |
 | `EFIBOOT_MINIX` | `no` | MINIX kernels (`exec_minix.c`); requires `EFIBOOT_FDT=yes` |
 | `EFIBOOT_TIMEOUT` | `5` | boot menu countdown |
 | `EFIBOOT_DEBUG` | `no` | `-DEFIBOOT_DEBUG` |
@@ -100,14 +101,16 @@ mk/bootx64.mk            per target config (mirrors bootx64/Makefile)
 mk/bootia32.mk           per target config (mirrors bootia32/Makefile)
 src/                     local sources that replace vendored ones
                          (EFIBOOT_NET=uefi: conf.c, efinet_pxe.c;
-                          EFIBOOT_FREEBSD: exec_freebsd.c, ...)
+                          EFIBOOT_FREEBSD: exec_freebsd.c, ...;
+                          EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
+                          either: exec_hook.c, which picks the loader)
 tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff
 tools/sync-from-netminix.sh   re-vendor from a netminix/NetBSD source tree
 tools/update-gnu-efi.sh  re-vendor gnu-efi from upstream + apply patches/
 tools/update-freebsd-zfs.sh   re-vendor FreeBSD's ZFS reader
 freebsd/                 that reader, vendored unmodified
 src/zfs/                 the glue: disk reads, a device and a file system
-patches/gnu-efi/         the two local changes to gnu-efi
+patches/gnu-efi/         the local changes to gnu-efi
 compat/                  the three sysroot headers gnu-efi expects
                          (stdint.h, stddef.h, stdarg.h)
 sys/stand/efiboot/       the bootloader (all arches, including the upstream
@@ -273,10 +276,11 @@ an identity virtual map with `SetVirtualAddressMap()` after
 `ExitBootServices()`, which is what `efirtc0` needs.
 
 Dispatch avoids touching any vendored file: the command table lives in
-`boot.c`, so instead [src/exec_fbsd_hook.c](src/exec_fbsd_hook.c) provides
+`boot.c`, so instead [src/exec_hook.c](src/exec_hook.c) provides
 `exec_netbsd()` and the vendored `exec.c` is compiled with
 `-Dexec_netbsd=exec_netbsd_efiboot`. The hook sniffs the ELF (FreeBSD OS/ABI
-or a FreeBSD ABI note) and calls either path.
+or a FreeBSD ABI note), and calls either that path, the Linux one, or the
+vendored loader.
 
 Not implemented: module dependency resolution, `/boot/defaults/loader.conf`
 and loader.conf's shell syntax beyond plain `name="value"` lines, the pre-13
@@ -467,6 +471,98 @@ login:
 systems by GPT label, and without the `kern.geom.label.*` tunables from that
 file `/dev/gpt/*` does not appear and `/etc/rc` aborts into single user.
 
+## Booting Linux
+
+With `EFIBOOT_LINUX=yes` (the default for bootx64) a Linux/x86-64 `bzImage`
+boots with the ordinary `boot` command, like everything else. The initrd is
+named with an `initrd=` argument, which is consumed by the loader and taken
+out of the command line the kernel sees; the rest is passed through:
+
+```
+boot fs0:vmlinuz-virt root=/dev/vda2 console=ttyS0 initrd=fs0:initramfs-virt
+boot net0:vmlinuz initrd=net0:initrd.img        # any path this loader can open
+```
+
+A file is recognised as a Linux kernel by `"HdrS"` at offset `0x202`
+([src/exec_hook.c](src/exec_hook.c) probes FreeBSD first, then Linux, then
+falls through to efiboot's own loader), so no new syntax and no new command:
+`boot.cfg` entries, the menu and the countdown work as they do for a NetBSD
+kernel.
+
+[src/exec_linux.c](src/exec_linux.c) implements the 64-bit boot protocol the
+way a BIOS-era loader does, with the EFI fields filled in — the kernel's own
+EFI stub is not involved, and neither is the EFI handover protocol. It was
+written against Limine's implementation (`common/protos/linux_x86.c` and
+`common/protos/linux_64.asm_uefi_x86_64`, Copyright (C) 2019-2026 Mintsuki
+and contributors, BSD-2-Clause) and against
+`Documentation/arch/x86/boot.rst`:
+
+* the setup header at `0x1f1` is read and checked (`version >= 2.12`,
+  `XLF_KERNEL_64`, `LOADED_HIGH`), then the protected mode image that follows
+  the `setup_sects` real mode part is read into an `init_size` allocation
+  below 4GiB, aligned to `kernel_alignment`. A kernel with
+  `relocatable_kernel == 0` is loaded at `pref_address` instead, or the load
+  fails;
+* the zero page (`struct boot_params`, 4KiB) gets that setup header back with
+  `type_of_loader = 0xff`, `QUIET` cleared, `vid_mode = 0xffff` and
+  `code32_start` pointing at the image, plus the command line, the ACPI RSDP
+  address, `screen_info` from the Graphics Output Protocol
+  (`VIDEO_TYPE_EFI`, the mode's real pixel masks), and the initrd in
+  `ramdisk_image`/`ramdisk_size` — 32-bit fields, so the initrd goes below
+  4GiB and below `initrd_addr_max`;
+* the field offsets inside the zero page are pinned with `__CTASSERT`, since
+  this is a structure shared with the kernel by offset, not by header;
+* after `ExitBootServices()`, `efi_info` is filled in with the `"EL64"`
+  signature, the system table and the memory map that the call was made
+  with, and the e820 table is derived from that same map (EFI types mapped to
+  `E820_RAM`/`RESERVED`/`ACPI`/`NVS`/`UNUSABLE`/`PMEM`, adjacent entries of
+  the same type merged);
+* [src/linux_tramp.S](src/linux_tramp.S) loads a flat GDT (the protocol
+  requires the loader's own, since the firmware's is about to be unmapped),
+  reloads `%cs` with a far return, sets the data segments, and jumps to
+  `load address + 0x200` with `%rsi` pointing at the zero page.
+
+Note that libsa inflates gzipped files as it reads them
+(`sys/lib/libsa/cread.c`), so a gzip initramfs arrives here already
+decompressed and the kernel is handed the plain cpio archive — which it
+accepts. An initramfs compressed some other way (zstd, xz) is passed through
+untouched for the kernel to unpack.
+
+Not implemented: the 32-bit entry point (a kernel without `XLF_KERNEL_64` is
+refused rather than booted the old way), loading above 4GiB, the EFI handover
+protocol, `setup_data` — including the e820 extension, so a memory map with
+more than 128 entries is truncated — and TPM measurement. There is no Secure
+Boot story here either; this loader is not signed and does not chain to shim.
+
+### Verified
+
+Alpine 3.23's netboot kernel and initramfs (Linux 6.18.52, `virt` flavour) on
+the ESP, booted from the menu with `console=ttyS0`:
+
+```
+Loading fs0:vmlinuz-virt (boot protocol 2.15)
+boot: initrd fs0:initramfs-virt at 0x748a8000 (30158408 bytes)
+Starting Linux at 0x79000200 (zero page 0x7e64d000, cmdline "console=ttyS0")
+[    0.000000] Linux version 6.18.52-0-virt ... #1-Alpine SMP PREEMPT_DYNAMIC
+[    0.000000] BIOS-provided physical RAM map:
+[    0.000000] BIOS-e820: [mem 0x0000000000000000-0x000000000009ffff] usable
+...
+[    0.000000] efi: EFI v2.7 by Ubuntu distribution of EDK II
+[    0.000000] efi: SMBIOS=0x7f9b7000 SMBIOS 3.0=0x7f9b5000 ACPI=0x7f77e000 ...
+[    0.035410] ACPI: RSDP 0x000000007F77E014 000024 (v02 BOCHS )
+[    1.168270] Unpacking initramfs...
+[    1.573034] Freeing initrd memory: 29452K
+[    1.847965] Run /init as init process
+...
+Launching initramfs emergency recovery shell.
+~ #
+```
+
+The kernel takes the e820 map, the EFI memory map and system table, the ACPI
+RSDP and the initrd from the zero page — all four show up in its own log —
+and reaches an initramfs shell. (It stops there because this is a netboot
+image with no `nbd`/`alpine_repo` arguments, not because of the handoff.)
+
 ## gnu-efi
 
 Vendored from [ncroxon/gnu-efi] at tag **4.0.4** (commit `37cd8f0`), not from
@@ -501,12 +597,13 @@ configuration:
 * `%f`/`FloatToString` is still in upstream's `print.c`. It compiles and is
   unreachable from efiboot, so it is left alone rather than patched out.
 
-The two patches that remain:
+The patches that remain:
 
 | patch | why |
 | --- | --- |
 | `0001-init-leave-memset-memcpy-to-libkern.patch` | `lib/init.c` defines byte-loop `memset`/`memcpy` for libc-less environments. They are pulled in first and `-Bsymbolic` binds them locally, so they would win over libkern's x86 assembly versions and every kernel load would crawl. NetBSD's import guards them out too. |
 | `0002-x86-patchable-boot-parameters.patch` | netminix's crt0 emits the `X86_BOOT_MAGIC_EFI` header and `boot_params` area that `sys/arch/i386/stand/efiboot/*/start.S` also emits. Re-applied, and the magic still lands at file offset `0x604`, same as the netminix build. |
+| `0003-sread-align-the-device-path.patch` | `OpenSimpleReadFile()` walks the caller's device path in place and dereferences `PathName`, a `CHAR16` array; a device path from the firmware is byte-packed, so on a strict-alignment target that faults. Walk a `DuplicateDevicePath()` copy instead, as NetBSD's import does. No effect on x86. |
 
 ### What changed in the image
 
@@ -525,10 +622,11 @@ contains no string literals at all. The section list is now
 
 ### Verified
 
-All of bootx64, bootia32, `EFIBOOT_NET=libsa`, `WERROR=yes` (both targets) and
-`EFIBOOT_FDT=yes EFIBOOT_MINIX=yes` build with one warning — the same
-`memmap set but not used` in `efiboot.c` that the netminix build has. Under
-OVMF in QEMU:
+All of bootx64, bootia32, `EFIBOOT_NET=libsa`, `WERROR=yes` (both targets),
+`EFIBOOT_FDT=yes EFIBOOT_MINIX=yes`, `EFIBOOT_ACPI=no EFIBOOT_MULTIBOOT2=no`
+and each of `EFIBOOT_FREEBSD`/`EFIBOOT_ZFS`/`EFIBOOT_LINUX` turned off build
+with one warning — the same `memmap set but not used` in `efiboot.c` that the
+netminix build has. Under OVMF in QEMU:
 
 | test | result |
 | --- | --- |
@@ -537,6 +635,13 @@ OVMF in QEMU:
 | bootx64 `EFIBOOT_NET=libsa`, same TFTP boot | kernel handoff, `EIP=0x00400001` |
 | bootia32, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
 | bootia32, network | this distro's `OVMF32_CODE_4M.fd` has no network stack at all — the libsa backend fails the same way, so it is the firmware, not the port |
+| bootx64, `boot fs0:fbsd` (the stub) | all 11 handoff checks pass |
+| bootx64, `boot zfs:/boot/kernel/kernel` | FreeBSD 15.1 to `login:` off the ZFS pool |
+| bootx64, `boot fs0:vmlinuz-virt initrd=...` | Linux 6.18.52 to an initramfs shell |
+
+The last four are what [tests/fbsdstub/](tests/fbsdstub) and the FreeBSD, ZFS
+and Linux sections above describe; they are re-run together after any change
+to the shared handoff code.
 
 ## Re-syncing from netminix
 
@@ -564,6 +669,9 @@ add the files to the list in the script.
 ## Known limits
 
 * FreeBSD support is amd64 only, and module dependencies are not resolved.
+* Linux support is x86-64 only and needs a kernel with a 64-bit entry
+  point (boot protocol 2.12 or newer); see the Linux section for what is
+  left out of the protocol.
 * x86 only. The `bootaa64`, `bootarm` and `bootriscv64` sources are vendored,
   but there is no `mk/<target>.mk` for them and the aarch64/arm/riscv headers
   are not vendored — adding an arch means extending
