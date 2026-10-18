@@ -23,6 +23,7 @@
 #		EFIBOOT_FDT=yes|no		devicetree boot support
 #		EFIBOOT_NET=uefi|libsa		firmware DHCP/TFTP, or libsa's
 #						own IP stack over SNP
+#		EFIBOOT_FREEBSD=yes|no		boot FreeBSD/amd64 kernels too
 #		EFIBOOT_TIMEOUT=5		boot menu timeout
 #		EFIBOOT_DEBUG=yes|no		-DEFIBOOT_DEBUG
 #		WERROR=yes|no			treat warnings as errors
@@ -92,6 +93,18 @@ OPT_CPPFLAGS	+= -DEFIBOOT_MINIX
 endif
 ifeq ($(EFIBOOT_DEBUG),yes)
 OPT_CPPFLAGS	+= -DEFIBOOT_DEBUG
+endif
+
+#	Booting a FreeBSD/amd64 kernel.  src/exec_fbsd_hook.c provides
+#	exec_netbsd() and dispatches, so the vendored exec.c is renamed out of
+#	the way instead of being edited.
+ifeq ($(EFIBOOT_FREEBSD),yes)
+ifneq ($(TARGET),bootx64)
+$(error EFIBOOT_FREEBSD=yes needs TARGET=bootx64 (amd64 kernels only))
+endif
+PROG_SRCS	+= $(EFIBOOT_SRCS.freebsd)
+OPT_CPPFLAGS	+= -DEFIBOOT_FREEBSD \
+		   -DEFIBOOT_EXEC_NETBSD_IMPL=exec_netbsd_efiboot
 endif
 
 #	Network backend.  "uefi" hands DHCP and TFTP to the firmware's
@@ -214,6 +227,11 @@ $(O)/$(GNUEFI)/lib/hw.o:	XCFLAGS = -Wno-missing-prototypes -Wno-shadow
 $(O)/$(GNUEFI)/lib/smbios.o:	XCFLAGS = -Wno-missing-prototypes \
 				  -Wno-int-to-pointer-cast
 $(O)/$(UTIL)/snprintb.o:	XCFLAGS = -Wno-format-nonliteral
+ifeq ($(EFIBOOT_FREEBSD),yes)
+#	src/exec_fbsd_hook.c is the exec_netbsd() the rest of efiboot calls;
+#	rename the vendored one it falls back to.
+$(call toobj,$(EFI)/exec.c):	XCPPFLAGS = -Dexec_netbsd=exec_netbsd_efiboot
+endif
 #	From libkern/Makefile.compiler-rt.
 $(O)/$(CRT)/int_util.o:		XCPPFLAGS = -DKERNEL_USE
 $(O)/$(CRT)/udivmoddi4.o:	XCFLAGS += -fnon-call-exceptions
@@ -229,6 +247,9 @@ Q = @
 endif
 
 all: $(O)/$(PROG)
+
+#	Flags live in these files, so a change to them invalidates the objects.
+$(ALL_OBJS): $(MAKEFILE_LIST)
 
 #	The "machine", "x86", ... include links that the NetBSD build creates
 #	with bsd.klinks.mk.
@@ -379,7 +400,8 @@ help:
 	@echo "options:   EFIBOOT_ACPI=$(EFIBOOT_ACPI)" \
 	    "EFIBOOT_MULTIBOOT2=$(EFIBOOT_MULTIBOOT2)" \
 	    "EFIBOOT_FDT=$(EFIBOOT_FDT) EFIBOOT_MINIX=$(EFIBOOT_MINIX)" \
-	    "EFIBOOT_NET=$(EFIBOOT_NET)"
+	    "EFIBOOT_NET=$(EFIBOOT_NET)" \
+	    "EFIBOOT_FREEBSD=$(EFIBOOT_FREEBSD)"
 	@echo "gnu-efi:   $(shell sed -n 's/^version:[[:space:]]*/version /p' \
 	    $(TOPDIR)/sys/external/bsd/gnu-efi/VERSION 2>/dev/null)"
 	@echo "rules:     all esp qemu clean cleandir sync update-gnu-efi help"

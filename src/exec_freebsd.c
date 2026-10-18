@@ -1,0 +1,692 @@
+/*
+ * Boot a FreeBSD/amd64 kernel.
+ *
+ * FreeBSD's kernel is not loaded the way a NetBSD one is: the loader puts the
+ * image at a 2MiB aligned physical address, hands the kernel a "module
+ * metadata" blob (modulep) describing the kernel, its environment and the
+ * firmware state, builds the page tables the kernel expects to start on, and
+ * enters it through a small trampoline after ExitBootServices.
+ *
+ * This is a reimplementation of what FreeBSD's own loader.efi does, from
+ *	stand/efi/loader/arch/amd64/elf64_freebsd.c	(page tables, handoff)
+ *	stand/efi/loader/arch/amd64/amd64_tramp.S	(trampoline)
+ *	stand/efi/loader/bootinfo.c			(bi_load, EFI map)
+ *	stand/common/modinfo.c				(metadata encoding)
+ *	stand/common/load_elf.c				(symbol table blob)
+ * and from the consumer side, sys/amd64/amd64/locore.S and machdep.c.
+ *
+ * Addresses: everything the kernel is told about lives in "loader space",
+ * where KERNBASE + loader_address is a valid kernel virtual address.  The
+ * kernel's first PT_LOAD is at loader address KERNLOAD (2MiB), we load it at
+ * physical address kernphys, and the page tables map KERNBASE+2MiB ->
+ * kernphys, so loader address a sits at physical a + (kernphys - KERNLOAD).
+ *
+ * Not implemented: loadable modules (.ko), the legacy non-relocatable layout
+ * (FreeBSD 12 and older), vmap of the EFI runtime (the kernel copes, see
+ * efi_disable_vmap), and the framebuffer and splash metadata.
+ */
+
+#include <sys/param.h>
+#include <sys/exec_elf.h>
+#include <sys/stat.h>
+
+#include "efiboot.h"
+
+#include <lib/libsa/stand.h>
+#include <lib/libsa/loadfile.h>
+
+#include "x86/efibootx86.h"
+#include "efifreebsd.h"
+
+#ifndef EFIBOOT_X86
+#error FreeBSD boot support is amd64 only
+#endif
+
+/* sys/amd64/include/vmparam.h */
+#define FBSD_KERNBASE		0xffffffff80000000ULL
+#define FBSD_KERNLOAD		0x200000ULL	/* KERNBASE + NBPDR */
+
+/* sys/sys/linker.h */
+#define MODINFO_END		0x0000
+#define MODINFO_NAME		0x0001
+#define MODINFO_TYPE		0x0002
+#define MODINFO_ADDR		0x0003
+#define MODINFO_SIZE		0x0004
+#define MODINFO_METADATA	0x8000
+
+#define MODINFOMD_SSYM		0x0003
+#define MODINFOMD_ESYM		0x0004
+#define MODINFOMD_ENVP		0x0006
+#define MODINFOMD_HOWTO		0x0007
+#define MODINFOMD_KERNEND	0x0008
+#define MODINFOMD_FW_HANDLE	0x000c
+
+/* sys/x86/include/metadata.h */
+#define MODINFOMD_EFI_MAP	0x1004
+#define MODINFOMD_MODULEP	0x1006
+#define MODINFOMD_EFI_ARCH	0x1008
+
+/* sys/sys/reboot.h, the bits boot_parse_cmdline() would set */
+#define FBSD_RB_ASKNAME		0x001
+#define FBSD_RB_SINGLE		0x002
+#define FBSD_RB_NOSYNC		0x004
+#define FBSD_RB_HALT		0x008
+#define FBSD_RB_DFLTROOT	0x020
+#define FBSD_RB_KDB		0x040
+#define FBSD_RB_VERBOSE		0x800
+#define FBSD_RB_SERIAL		0x1000
+#define FBSD_RB_CDROM		0x2000
+#define FBSD_RB_GDB		0x8000
+#define FBSD_RB_MUTE		0x10000
+#define FBSD_RB_PAUSE		0x100000
+#define FBSD_RB_DUAL		0x40000000
+
+/* amd64 page table bits (sys/amd64/include/pmap.h) */
+#define PG_V			0x001
+#define PG_RW			0x002
+#define PG_PS			0x080
+
+#define FBSD_NPTEPG		512	/* entries per page table page */
+#define FBSD_NBPDR		(2 * 1024 * 1024)	/* 2MiB page */
+
+#define PAGE_MASK4K		(EFI_PAGE_SIZE - 1)
+#define MD_ALIGN(x)		(((x) + PAGE_MASK4K) & ~(uint64_t)PAGE_MASK4K)
+#define MOD_ALIGN(x)		(((x) + 7) & ~(uint64_t)7)
+
+struct fbsd_efi_map_header {		/* struct efi_map_header */
+	uint64_t	memory_size;
+	uint64_t	descriptor_size;
+	uint32_t	descriptor_version;
+};
+#define EFISZ		((sizeof(struct fbsd_efi_map_header) + 0xf) & ~0xfUL)
+
+/*
+ * One metadata item, in the order they are emitted.  The payload is kept in
+ * loader memory until the blob is written out after ExitBootServices.
+ */
+struct fbsd_md {
+	uint32_t	md_type;
+	uint32_t	md_size;
+	const void	*md_data;
+};
+#define MAXMD		12
+
+struct fbsd_kernel {
+	/* loader space */
+	uint64_t	kstart;		/* first PT_LOAD */
+	uint64_t	kend;		/* end of image, incl. bss */
+	uint64_t	ssym, esym;	/* symbol blob, 0 if none */
+	uint64_t	envp;
+	uint64_t	modulep;
+	uint64_t	kernend;
+	/* physical */
+	uint64_t	kernphys;	/* where kstart really is */
+	uint64_t	offset;		/* kernphys - kstart */
+	uint64_t	entry;		/* ELF entry (virtual) */
+	size_t		allocsz;
+	const char	*name;
+	const char	*args;
+	int		howto;
+	struct fbsd_md	md[MAXMD];
+	int		nmd;
+};
+
+static void *
+fbsd_phys(struct fbsd_kernel *k, uint64_t loaderaddr)
+{
+	return (void *)(uintptr_t)(loaderaddr + k->offset);
+}
+
+static void
+fbsd_md_add(struct fbsd_kernel *k, uint32_t type, uint32_t size,
+    const void *data)
+{
+	if (k->nmd == MAXMD)
+		panic("exec_freebsd: too many metadata items");
+
+	k->md[k->nmd].md_type = type;
+	k->md[k->nmd].md_size = size;
+	k->md[k->nmd].md_data = data;
+	k->nmd++;
+}
+
+/*
+ * A FreeBSD kernel is an ELF64 executable either marked with the FreeBSD
+ * OS/ABI or carrying a FreeBSD ABI note.  Checking both is cheap and means a
+ * NetBSD kernel never ends up here by accident.
+ */
+static bool
+fbsd_check_note(int fd, const Elf64_Ehdr *eh)
+{
+	Elf64_Phdr ph;
+	Elf64_Nhdr nh;
+	char name[12];
+	int i;
+
+	for (i = 0; i < eh->e_phnum; i++) {
+		if (lseek(fd, eh->e_phoff + (off_t)i * eh->e_phentsize,
+		    SEEK_SET) < 0)
+			return false;
+		if (read(fd, &ph, sizeof(ph)) != sizeof(ph))
+			return false;
+		if (ph.p_type != PT_NOTE || ph.p_filesz < sizeof(nh))
+			continue;
+		if (lseek(fd, ph.p_offset, SEEK_SET) < 0)
+			return false;
+		if (read(fd, &nh, sizeof(nh)) != sizeof(nh))
+			return false;
+		if (nh.n_namesz == 0 || nh.n_namesz > sizeof(name))
+			continue;
+		if (read(fd, name, nh.n_namesz) != (ssize_t)nh.n_namesz)
+			return false;
+		name[nh.n_namesz - 1] = '\0';
+		if (strcmp(name, "FreeBSD") == 0)
+			return true;
+	}
+
+	return false;
+}
+
+bool
+exec_freebsd_probe(const char *fname)
+{
+	Elf64_Ehdr eh;
+	bool isfbsd;
+	int fd;
+
+	fd = open(fname, 0);
+	if (fd < 0)
+		return false;
+
+	isfbsd = false;
+	if (read(fd, &eh, sizeof(eh)) == sizeof(eh) &&
+	    memcmp(eh.e_ident, ELFMAG, SELFMAG) == 0 &&
+	    eh.e_ident[EI_CLASS] == ELFCLASS64 &&
+	    eh.e_machine == EM_X86_64 &&
+	    eh.e_type == ET_EXEC) {
+		isfbsd = eh.e_ident[EI_OSABI] == ELFOSABI_FREEBSD ||
+		    fbsd_check_note(fd, &eh);
+	}
+	close(fd);
+
+	return isfbsd;
+}
+
+/*
+ * Boot flags, the subset of boot_parse_cmdline() that makes sense here.
+ */
+static int
+fbsd_howto(const char *args)
+{
+	int howto = 0;
+
+	if (args == NULL)
+		return 0;
+
+	for (; *args != '\0'; args++) {
+		if (*args == ' ' || *args == '\t' || *args == '-')
+			continue;
+		/* skip "name=value" words, they are environment */
+		if (strchr(args, '=') != NULL) {
+			const char *sp = strchr(args, ' ');
+			const char *eq = strchr(args, '=');
+
+			if (sp == NULL || eq < sp) {
+				args = sp == NULL ? args + strlen(args) - 1 :
+				    sp;
+				continue;
+			}
+		}
+		switch (*args) {
+		case 'a':	howto |= FBSD_RB_ASKNAME;	break;
+		case 'C':	howto |= FBSD_RB_CDROM;		break;
+		case 'd':	howto |= FBSD_RB_KDB;		break;
+		case 'D':	howto |= FBSD_RB_MUTE;		break;
+		case 'g':	howto |= FBSD_RB_GDB;		break;
+		case 'h':	howto |= FBSD_RB_SERIAL;	break;
+		case 'p':	howto |= FBSD_RB_PAUSE;		break;
+		case 'r':	howto |= FBSD_RB_DFLTROOT;	break;
+		case 's':	howto |= FBSD_RB_SINGLE;	break;
+		case 'v':	howto |= FBSD_RB_VERBOSE;	break;
+		default:					break;
+		}
+	}
+
+	return howto;
+}
+
+/*
+ * Load the PT_LOAD segments at kernphys and note where the image ends.
+ */
+static int
+fbsd_load_image(struct fbsd_kernel *k, int fd, const Elf64_Ehdr *eh)
+{
+	Elf64_Phdr ph;
+	uint64_t addr;
+	ssize_t got;
+	int i;
+
+	for (i = 0; i < eh->e_phnum; i++) {
+		if (lseek(fd, eh->e_phoff + (off_t)i * eh->e_phentsize,
+		    SEEK_SET) < 0)
+			return EIO;
+		if (read(fd, &ph, sizeof(ph)) != sizeof(ph))
+			return EIO;
+		if (ph.p_type != PT_LOAD || ph.p_memsz == 0)
+			continue;
+
+		addr = ph.p_vaddr - FBSD_KERNBASE;
+		if (ph.p_filesz != 0) {
+			if (lseek(fd, ph.p_offset, SEEK_SET) < 0)
+				return EIO;
+			got = read(fd, fbsd_phys(k, addr), ph.p_filesz);
+			if (got != (ssize_t)ph.p_filesz)
+				return EIO;
+		}
+		if (ph.p_memsz > ph.p_filesz)
+			memset((char *)fbsd_phys(k, addr) + ph.p_filesz, 0,
+			    ph.p_memsz - ph.p_filesz);
+
+		if (addr + ph.p_memsz > k->kend)
+			k->kend = addr + ph.p_memsz;
+		twiddle();
+	}
+
+	return k->kend > k->kstart ? 0 : EFTYPE;
+}
+
+/*
+ * Copy .symtab and .strtab after the image as [size][data] pairs, which is
+ * what the kernel's link_elf expects between MODINFOMD_SSYM and _ESYM.  Only
+ * sections that are not already part of a PT_LOAD are copied, as the loader
+ * does.  Failure here is not fatal: the kernel just boots without symbols.
+ */
+static void
+fbsd_load_symbols(struct fbsd_kernel *k, int fd, const Elf64_Ehdr *eh)
+{
+	Elf64_Shdr *sh;
+	Elf64_Phdr ph;
+	uint64_t addr, size;
+	size_t shsz;
+	int i, j, symidx, stridx, idx;
+
+	if (eh->e_shoff == 0 || eh->e_shnum == 0)
+		return;
+
+	shsz = (size_t)eh->e_shnum * eh->e_shentsize;
+	sh = alloc(shsz);
+	if (sh == NULL)
+		return;
+	if (lseek(fd, eh->e_shoff, SEEK_SET) < 0 ||
+	    read(fd, sh, shsz) != (ssize_t)shsz)
+		goto out;
+
+	symidx = stridx = -1;
+	for (i = 0; i < eh->e_shnum; i++) {
+		if (sh[i].sh_type != SHT_SYMTAB)
+			continue;
+		for (j = 0; j < eh->e_phnum; j++) {
+			if (lseek(fd, eh->e_phoff + (off_t)j * eh->e_phentsize,
+			    SEEK_SET) < 0)
+				goto out;
+			if (read(fd, &ph, sizeof(ph)) != sizeof(ph))
+				goto out;
+			if (ph.p_type == PT_LOAD &&
+			    sh[i].sh_offset >= ph.p_offset &&
+			    sh[i].sh_offset + sh[i].sh_size <=
+			    ph.p_offset + ph.p_filesz)
+				break;		/* already loaded */
+		}
+		if (j < eh->e_phnum)
+			continue;
+		symidx = i;
+		stridx = sh[i].sh_link;
+	}
+	if (symidx < 0 || stridx < 0 || stridx >= eh->e_shnum)
+		goto out;
+
+	addr = MOD_ALIGN(k->kend);
+	k->ssym = addr;
+	for (idx = symidx; idx >= 0; idx = stridx) {
+		size = sh[idx].sh_size;
+		memcpy(fbsd_phys(k, addr), &size, sizeof(size));
+		addr += sizeof(size);
+		if (lseek(fd, sh[idx].sh_offset, SEEK_SET) < 0 ||
+		    read(fd, fbsd_phys(k, addr), size) != (ssize_t)size) {
+			k->ssym = 0;
+			goto out;
+		}
+		addr = MOD_ALIGN(addr + size);
+		twiddle();
+		if (idx == symidx)
+			symidx = -1;
+		else
+			stridx = -1;
+	}
+	k->esym = addr;
+	k->kend = addr;
+
+out:
+	dealloc(sh, shsz);
+}
+
+/*
+ * The kernel environment: "name=value\0" ..., terminated by an empty string.
+ * efiboot has no variable store of its own, so take the environment from the
+ * kernel arguments: every "name=value" word becomes a kenv entry, the rest
+ * are boot flags.  A FreeBSD root file system is usually named that way:
+ *
+ *	boot /boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2
+ */
+static uint64_t
+fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
+{
+	const char *p, *word, *eq;
+	char *out;
+	size_t len;
+
+	out = fbsd_phys(k, addr);
+
+	for (p = k->args == NULL ? "" : k->args; *p != '\0'; ) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		word = p;
+		while (*p != '\0' && *p != ' ' && *p != '\t')
+			p++;
+		len = p - word;
+		if (len == 0)
+			continue;
+
+		/* "name=value", with a name that is not a flag bundle */
+		for (eq = word; eq < word + len && *eq != '='; eq++)
+			continue;
+		if (eq == word + len || eq == word || *word == '-')
+			continue;
+
+		memcpy(out, word, len);
+		out += len;
+		*out++ = '\0';
+	}
+
+	*out++ = '\0';
+
+	return addr + (out - (char *)fbsd_phys(k, addr));
+}
+
+/*
+ * Write (or just measure, when write is false) the module info blob.  Layout
+ * from stand/common/modinfo.c, 8 byte aligned because the kernel is 64 bit.
+ */
+static uint64_t
+fbsd_copymodules(struct fbsd_kernel *k, uint64_t addr, bool write)
+{
+	uint64_t start = addr, v64;
+	uint32_t v32;
+	char *p;
+	int i;
+
+#define PUT32(x) do {							\
+		v32 = (x);						\
+		if (write)						\
+			memcpy(fbsd_phys(k, addr), &v32, sizeof(v32));	\
+		addr += sizeof(v32);					\
+	} while (0)
+#define PUTSTR(type, s) do {						\
+		size_t _l = strlen(s) + 1;				\
+		PUT32(type);						\
+		PUT32(_l);						\
+		if (write)						\
+			memcpy(fbsd_phys(k, addr), (s), _l);		\
+		addr += MOD_ALIGN(_l);					\
+	} while (0)
+#define PUT64VAR(type, x) do {						\
+		v64 = (x);						\
+		PUT32(type);						\
+		PUT32(sizeof(v64));					\
+		if (write)						\
+			memcpy(fbsd_phys(k, addr), &v64, sizeof(v64));	\
+		addr += MOD_ALIGN(sizeof(v64));				\
+	} while (0)
+
+	PUTSTR(MODINFO_NAME, k->name);		/* must come first */
+	PUTSTR(MODINFO_TYPE, "elf kernel");
+	if (k->args != NULL && *k->args != '\0')
+		PUTSTR(MODINFO_ARGS_UNUSED, k->args);
+	PUT64VAR(MODINFO_ADDR, k->kstart);
+	PUT64VAR(MODINFO_SIZE, k->kend - k->kstart);
+
+	for (i = 0; i < k->nmd; i++) {
+		PUT32(MODINFO_METADATA | k->md[i].md_type);
+		PUT32(k->md[i].md_size);
+		if (write) {
+			p = fbsd_phys(k, addr);
+			memcpy(p, k->md[i].md_data, k->md[i].md_size);
+		}
+		addr += MOD_ALIGN(k->md[i].md_size);
+	}
+
+	PUT32(MODINFO_END);
+	PUT32(0);
+
+#undef PUT32
+#undef PUTSTR
+#undef PUT64VAR
+
+	return addr - start;
+}
+
+int
+exec_freebsd(const char *fname, const char *args)
+{
+	struct fbsd_kernel k;
+	struct fbsd_efi_map_header *efihdr;
+	EFI_MEMORY_DESCRIPTOR *memmap;
+	EFI_PHYSICAL_ADDRESS addr;
+	EFI_STATUS status;
+	Elf64_Ehdr eh;
+	UINTN nentries, mapkey, descsize, mapsz, tramppages;
+	UINT32 descver;
+	uint64_t *pt4, *pt3_l, *pt3_u, *pt2_l, *pt2_u;
+	uint64_t ptphys, modulep, kernend, fwhandle, envp, blobsz;
+	void *tramp;
+	size_t i;
+	int fd, error;
+
+	memset(&k, 0, sizeof(k));
+	k.name = fname;
+	k.args = args;
+	k.howto = fbsd_howto(args);
+
+	fd = open(fname, 0);
+	if (fd < 0)
+		return errno;
+	if (read(fd, &eh, sizeof(eh)) != sizeof(eh)) {
+		close(fd);
+		return EIO;
+	}
+
+	/*
+	 * Only the relocatable layout (FreeBSD 13 and newer, which exports a
+	 * "kernphys" symbol) is supported; older kernels must be loaded at
+	 * physical 2MiB with a different page table setup.
+	 */
+	k.kstart = FBSD_KERNLOAD;
+	k.kend = k.kstart;
+
+	/*
+	 * Leave room for the image, the symbols, the environment and the
+	 * metadata blob (including the EFI memory map, the biggest item).
+	 */
+	k.allocsz = (size_t)(16 * 1024 * 1024);
+	status = uefi_call_wrapper(BS->GetMemoryMap, 5, &mapsz,
+	    (EFI_MEMORY_DESCRIPTOR *)NULL, &mapkey, &descsize, &descver);
+	if (status == EFI_BUFFER_TOO_SMALL)
+		k.allocsz += mapsz + 16 * descsize;
+
+	{
+		struct stat sb;
+
+		if (fstat(fd, &sb) == 0 && sb.st_size > 0)
+			k.allocsz += (size_t)sb.st_size * 2;
+		else
+			k.allocsz += 64 * 1024 * 1024;
+	}
+	k.allocsz = MD_ALIGN(k.allocsz + FBSD_NBPDR);
+
+	addr = 0;
+	status = uefi_call_wrapper(BS->AllocatePages, 4, AllocateAnyPages,
+	    EfiLoaderData, EFI_SIZE_TO_PAGES(k.allocsz), &addr);
+	if (EFI_ERROR(status)) {
+		printf("boot: cannot allocate %zu bytes for the kernel\n",
+		    k.allocsz);
+		close(fd);
+		return ENOMEM;
+	}
+
+	/* The kernel builds 2MiB mappings, so its base has to be aligned. */
+	k.kernphys = ((uint64_t)addr + FBSD_NBPDR - 1) & ~(uint64_t)(FBSD_NBPDR - 1);
+	k.offset = k.kernphys - k.kstart;
+
+	printf("Loading %s at 0x%llx (phys 0x%llx)\n", fname,
+	    (unsigned long long)(FBSD_KERNBASE + k.kstart),
+	    (unsigned long long)k.kernphys);
+
+	error = fbsd_load_image(&k, fd, &eh);
+	if (error != 0) {
+		printf("boot: %s: not a loadable FreeBSD kernel\n", fname);
+		close(fd);
+		return error;
+	}
+	fbsd_load_symbols(&k, fd, &eh);
+	close(fd);
+	k.entry = eh.e_entry;
+
+	/* Environment, then the metadata blob, each page aligned. */
+	envp = MD_ALIGN(k.kend);
+	k.envp = envp;
+	k.kend = fbsd_copyenv(&k, envp);
+	modulep = MD_ALIGN(k.kend);
+	k.modulep = modulep;
+
+	/*
+	 * The page tables and the trampoline have to be reachable with the
+	 * 1:1 mapping below 4GB that the kernel starts on.
+	 */
+	addr = 0xffffffffULL;
+	status = uefi_call_wrapper(BS->AllocatePages, 4, AllocateMaxAddress,
+	    EfiLoaderData, 9, &addr);
+	if (EFI_ERROR(status)) {
+		printf("boot: cannot allocate page tables\n");
+		return ENOMEM;
+	}
+	ptphys = addr;
+	memset((void *)(uintptr_t)ptphys, 0, 9 * EFI_PAGE_SIZE);
+
+	tramppages = EFI_SIZE_TO_PAGES(freebsd_tramp_size);
+	addr = 0xffffffffULL;
+	status = uefi_call_wrapper(BS->AllocatePages, 4, AllocateMaxAddress,
+	    EfiLoaderCode, tramppages, &addr);
+	if (EFI_ERROR(status)) {
+		printf("boot: cannot allocate trampoline\n");
+		return ENOMEM;
+	}
+	tramp = (void *)(uintptr_t)addr;
+	memset(tramp, 0, tramppages * EFI_PAGE_SIZE);
+	memcpy(tramp, (const void *)&freebsd_tramp, freebsd_tramp_size);
+
+	/*
+	 * Page tables, as elf64_freebsd.c builds them for a relocatable
+	 * kernel: the low 4GB 1:1, and the top 2GB mapping physical 0 for the
+	 * first 2MiB and the kernel after that.
+	 */
+	pt4 = (uint64_t *)(uintptr_t)ptphys;
+	pt3_l = &pt4[1 * FBSD_NPTEPG];
+	pt3_u = &pt4[2 * FBSD_NPTEPG];
+	pt2_l = &pt4[3 * FBSD_NPTEPG];	/* 4 pages, 4GB of 2MiB mappings */
+	pt2_u = &pt4[7 * FBSD_NPTEPG];	/* 2 pages, 2GB of 2MiB mappings */
+
+	pt4[0] = (uint64_t)(uintptr_t)pt3_l | PG_V | PG_RW;
+	for (i = 0; i < 4; i++)
+		pt3_l[i] = ((uint64_t)(uintptr_t)pt2_l + i * EFI_PAGE_SIZE) |
+		    PG_V | PG_RW;
+	for (i = 0; i < 4 * FBSD_NPTEPG; i++)
+		pt2_l[i] = ((uint64_t)i * FBSD_NBPDR) | PG_V | PG_RW | PG_PS;
+
+	pt4[FBSD_NPTEPG - 1] = (uint64_t)(uintptr_t)pt3_u | PG_V | PG_RW;
+	pt3_u[FBSD_NPTEPG - 2] = (uint64_t)(uintptr_t)pt2_u | PG_V | PG_RW;
+	pt3_u[FBSD_NPTEPG - 1] = ((uint64_t)(uintptr_t)pt2_u + EFI_PAGE_SIZE) |
+	    PG_V | PG_RW;
+	pt2_u[0] = PG_V | PG_RW | PG_PS;		/* phys 0, compat */
+	for (i = 1; i < 2 * FBSD_NPTEPG; i++)
+		pt2_u[i] = (k.kernphys + (i - 1) * FBSD_NBPDR) | PG_V | PG_RW |
+		    PG_PS;
+
+	/*
+	 * Metadata.  The EFI memory map is the one item that has to be
+	 * captured with the key ExitBootServices() is called with, so grab it
+	 * last and write the blob out once boot services are gone.
+	 */
+	fwhandle = (uint64_t)(uintptr_t)ST;
+	fbsd_md_add(&k, MODINFOMD_HOWTO, sizeof(k.howto), &k.howto);
+	fbsd_md_add(&k, MODINFOMD_ENVP, sizeof(k.envp), &k.envp);
+	if (k.ssym != 0) {
+		fbsd_md_add(&k, MODINFOMD_SSYM, sizeof(k.ssym), &k.ssym);
+		fbsd_md_add(&k, MODINFOMD_ESYM, sizeof(k.esym), &k.esym);
+	}
+	fbsd_md_add(&k, MODINFOMD_KERNEND, sizeof(k.kernend), &k.kernend);
+	fbsd_md_add(&k, MODINFOMD_MODULEP, sizeof(k.modulep), &k.modulep);
+	fbsd_md_add(&k, MODINFOMD_FW_HANDLE, sizeof(fwhandle), &fwhandle);
+	fbsd_md_add(&k, MODINFOMD_EFI_ARCH, sizeof("amd64"), "amd64");
+
+	memmap = efi_memory_get_map(&nentries, &mapkey, &descsize, &descver,
+	    false);
+	mapsz = nentries * descsize;
+	efihdr = alloc(EFISZ + mapsz);
+	if (efihdr == NULL)
+		return ENOMEM;
+	fbsd_md_add(&k, MODINFOMD_EFI_MAP, EFISZ + mapsz, efihdr);
+
+	/*
+	 * Everything is in place; work out where the blob ends so that
+	 * MODINFOMD_KERNEND is right before it is written out.
+	 */
+	blobsz = fbsd_copymodules(&k, modulep, false);
+	kernend = MD_ALIGN(modulep + blobsz);
+	k.kernend = kernend;
+
+	printf("Starting FreeBSD at 0x%llx (modulep 0x%llx, kernend 0x%llx)\n",
+	    (unsigned long long)k.entry, (unsigned long long)modulep,
+	    (unsigned long long)kernend);
+
+	if (k.modulep > 0xffffffffULL || kernend > 0xffffffffULL) {
+		printf("boot: metadata above 4GB, kernel cannot reach it\n");
+		return ENOMEM;
+	}
+
+	/* No EFI or console calls from here on. */
+	status = uefi_call_wrapper(BS->ExitBootServices, 2, IH, mapkey);
+	if (EFI_ERROR(status)) {
+		memmap = efi_memory_get_map(&nentries, &mapkey, &descsize,
+		    &descver, false);
+		mapsz = nentries * descsize;
+		status = uefi_call_wrapper(BS->ExitBootServices, 2, IH,
+		    mapkey);
+		if (EFI_ERROR(status))
+			panic("ExitBootServices failed");
+	}
+
+	efihdr->memory_size = mapsz;
+	efihdr->descriptor_size = descsize;
+	efihdr->descriptor_version = descver;
+	memcpy((char *)efihdr + EFISZ, memmap, mapsz);
+	k.md[k.nmd - 1].md_size = EFISZ + mapsz;
+
+	(void)fbsd_copymodules(&k, modulep, true);
+
+	((freebsd_tramp_fn)tramp)((uint64_t)(uintptr_t)tramp +
+	    tramppages * EFI_PAGE_SIZE - 8, kernend, modulep, ptphys,
+	    k.entry);
+
+	/* NOTREACHED */
+	panic("exec_freebsd: trampoline returned");
+}

@@ -50,6 +50,10 @@ EFIBOOT_SRCS.net_uefi	= src/conf.c src/efinet_pxe.c
 EFIBOOT_SRCS.net_libsa	= $(EFI)/conf.c $(EFI)/dev_net.c $(EFI)/efinet.c \
 			  $(EFI)/efipxe.c
 
+# FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).
+EFIBOOT_SRCS.freebsd	= src/exec_freebsd.c src/exec_fbsd_hook.c \
+			  src/freebsd_tramp.S
+
 # Optional pieces, selected by the EFIBOOT_* knobs in the Makefile.
 EFIBOOT_SRCS.acpi	= $(EFI)/efiacpi.c
 EFIBOOT_SRCS.multiboot2	= $(EFI)/exec_multiboot2.c

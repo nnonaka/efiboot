@@ -76,6 +76,7 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | `EFIBOOT_MULTIBOOT2` | `yes` | multiboot2 kernels (`exec_multiboot2.c`) |
 | `EFIBOOT_FDT` | `no` | devicetree support (`efifdt.c`, `overlay.c`, libfdt) |
 | `EFIBOOT_NET` | `uefi` | `uefi`: DHCP and TFTP done by the firmware; `libsa`: upstream's own IP stack over SNP |
+| `EFIBOOT_FREEBSD` | `yes` (bootx64) | boot FreeBSD/amd64 kernels as well; `no` on bootia32 |
 | `EFIBOOT_MINIX` | `no` | MINIX kernels (`exec_minix.c`); requires `EFIBOOT_FDT=yes` |
 | `EFIBOOT_TIMEOUT` | `5` | boot menu countdown |
 | `EFIBOOT_DEBUG` | `no` | `-DEFIBOOT_DEBUG` |
@@ -97,7 +98,9 @@ mk/sources.mk            source lists (mirrors Makefile.efiboot and the libsa/
 mk/bootx64.mk            per target config (mirrors bootx64/Makefile)
 mk/bootia32.mk           per target config (mirrors bootia32/Makefile)
 src/                     local sources that replace vendored ones
-                         (EFIBOOT_NET=uefi: conf.c, efinet_pxe.c)
+                         (EFIBOOT_NET=uefi: conf.c, efinet_pxe.c;
+                          EFIBOOT_FREEBSD: exec_freebsd.c, ...)
+tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff
 tools/sync-from-netminix.sh   re-vendor from a netminix/NetBSD source tree
 tools/update-gnu-efi.sh  re-vendor gnu-efi from upstream + apply patches/
 patches/gnu-efi/         the two local changes to gnu-efi
@@ -205,6 +208,118 @@ is not a kernel is fetched and then rejected (`read header short`), which
 exercises `read`/`resid`. An `EFIBOOT_NET=libsa` image booted the same way
 behaves identically, which is how the two backends were compared.
 
+## Booting FreeBSD
+
+With `EFIBOOT_FREEBSD=yes` (the default for bootx64) a FreeBSD/amd64 kernel
+boots with the ordinary `boot` command — no separate command, no special
+syntax, and `boot.cfg` and the menu work as usual:
+
+```
+boot fs0:/boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2
+```
+
+[src/exec_freebsd.c](src/exec_freebsd.c) reimplements what FreeBSD's own
+`loader.efi` does, following `stand/efi/loader/arch/amd64/elf64_freebsd.c`
+(page tables, handoff), `amd64_tramp.S` (trampoline),
+`stand/efi/loader/bootinfo.c` (`bi_load`, EFI map),
+`stand/common/modinfo.c` (metadata encoding) and `stand/common/load_elf.c`
+(symbol blob), checked against the consumer side in
+`sys/amd64/amd64/locore.S` and `machdep.c`:
+
+* the PT_LOAD segments go to a 2MiB aligned physical allocation, then the
+  `.symtab`/`.strtab` blob, the environment and the module metadata;
+* the metadata blob carries `MODINFO_NAME`/`TYPE`/`ARGS`/`ADDR`/`SIZE` plus
+  `MODINFOMD_HOWTO`, `ENVP`, `SSYM`/`ESYM`, `KERNEND`, `MODULEP`,
+  `FW_HANDLE` (the EFI system table), `EFI_ARCH` and `EFI_MAP` — the memory
+  map is captured with the key `ExitBootServices()` is called with, and the
+  blob is written out afterwards;
+* page tables are built the way a relocatable kernel expects them: the low
+  4GB 1:1, the top 2GB covering physical 0 for the first 2MiB and the kernel
+  after that;
+* [src/freebsd_tramp.S](src/freebsd_tramp.S) switches `%cr3` and "returns"
+  into the kernel with `modulep` in the upper half of the first stack
+  quadword and `kernend` in the second, which is what `locore.S` reads out
+  of `4(%rbp)` and `8(%rbp)`.
+
+Addressing follows FreeBSD: the kernel is told "loader space" addresses, for
+which `KERNBASE + addr` is a valid kernel virtual address.
+
+Boot flags come from the arguments (`-s`, `-v`, `-d`, `-h`, ... become
+`MODINFOMD_HOWTO`), and any `name=value` argument becomes a kernel
+environment variable — efiboot has no variable store of its own, so that is
+how `vfs.root.mountfrom` and friends get in.
+
+Dispatch avoids touching any vendored file: the command table lives in
+`boot.c`, so instead [src/exec_fbsd_hook.c](src/exec_fbsd_hook.c) provides
+`exec_netbsd()` and the vendored `exec.c` is compiled with
+`-Dexec_netbsd=exec_netbsd_efiboot`. The hook sniffs the ELF (FreeBSD OS/ABI
+or a FreeBSD ABI note) and calls either path.
+
+Not implemented: loadable modules (`.ko`), the pre-13 non-relocatable kernel
+layout, `SetVirtualAddressMap` for the EFI runtime (FreeBSD's loader has
+`efi_disable_vmap` for the same situation), and the framebuffer/splash
+metadata. i386 FreeBSD kernels are not supported, hence
+`EFIBOOT_FREEBSD=no` for bootia32 (the build refuses `yes` there).
+
+### Verified
+
+No FreeBSD kernel was available on this machine, so the handoff is checked
+with [tests/fbsdstub/](tests/fbsdstub) — a small ELF64 kernel linked at
+`KERNBASE+2MiB`, marked with the FreeBSD OS/ABI and a FreeBSD note, entered
+exactly the way `locore.S` is. It walks the metadata blob, prints it to COM1
+and checks the invariants the real kernel depends on:
+
+```
+make -C tests/fbsdstub                     # build kernel.stub
+make esp && cp tests/fbsdstub/kernel.stub build/bootx64/esp/fbsd
+make qemu                                  # then: boot fs0:fbsd
+```
+
+Booting it under OVMF prints
+
+```
+Loading fs0:fbsd at 0xffffffff80200000 (phys 0x36a00000)
+Starting FreeBSD at 0xffffffff80200170 (modulep 0x208000, kernend 0x20a000)
+
+STUB: FreeBSD-like kernel entered
+  modulep 0x208000  kernend 0x20a000
+  name     "fs0:fbsd"
+  type     "elf kernel"
+  args     "-s vfs.root.mountfrom=ufs:/dev/ada0p2"
+  addr     0x200000
+  size     28708
+  md howto	0x2
+  md envp	0x207000
+  md ssym	0x206008
+  md esym	0x2061a8
+  md kernend	0x20a000
+  md modulep	0x208000
+  md fw_handle	0x3f5ec018
+  md efi_arch	"amd64"
+  md efi_map	size 6512, descriptors 135, version 1
+  env     [vfs.root.mountfrom=ufs:/dev/ada0p2]
+...
+STUB: ALL CHECKS PASSED
+```
+
+i.e. the kernel ran at its virtual address off our page tables, found
+`modulep`/`kernend` where `locore.S` looks for them, and the blob parsed with
+`howto` = `RB_SINGLE` from `-s`, the environment from the `name=value`
+argument, symbols present, the firmware handle non-zero and a 135 entry EFI
+memory map. The same stub also boots over the firmware's TFTP
+(`boot net0:fbsd`), and detection by ELF note alone (OS/ABI left as System V)
+works too.
+
+What this does *not* prove is that a real FreeBSD kernel reaches multi-user:
+every field the stub can check is right, but only a real kernel exercises
+them. If you want that, point me at a FreeBSD kernel (or say the word and I
+will fetch one) and I will run it.
+
+Regression checked in the same round: a MINIX/multiboot2 kernel still boots
+through the hook (`EIP=0x00400001` at its entry point), and bootia32,
+`EFIBOOT_NET=libsa`, `WERROR=yes` on both targets, `EFIBOOT_FREEBSD=no` and
+`EFIBOOT_FDT=yes EFIBOOT_MINIX=yes` all build clean.
+
 ## gnu-efi
 
 Vendored from [ncroxon/gnu-efi] at tag **4.0.4** (commit `37cd8f0`), not from
@@ -301,6 +416,7 @@ add the files to the list in the script.
 
 ## Known limits
 
+* FreeBSD support is amd64 and kernel-only; see that section for the list.
 * x86 only. The `bootaa64`, `bootarm` and `bootriscv64` sources are vendored,
   but there is no `mk/<target>.mk` for them and the aarch64/arm/riscv headers
   are not vendored — adding an arch means extending

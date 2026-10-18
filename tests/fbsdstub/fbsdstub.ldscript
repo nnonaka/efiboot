@@ -1,0 +1,15 @@
+OUTPUT_FORMAT("elf64-x86-64")
+ENTRY(btext)
+SECTIONS
+{
+  /* KERNBASE + KERNLOAD, where a FreeBSD/amd64 kernel is linked. */
+  . = 0xffffffff80200000 + SIZEOF_HEADERS;
+  .note : { *(.note.tag) *(.note*) }
+  .text : { *(.text*) }
+  . = ALIGN(4096);
+  .rodata : { *(.rodata*) }
+  . = ALIGN(4096);
+  .data : { *(.data*) }
+  .bss : { *(.bss*) *(COMMON) }
+  /DISCARD/ : { *(.eh_frame) *(.comment) *(.note.GNU-stack) }
+}
