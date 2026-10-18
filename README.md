@@ -139,16 +139,38 @@ Besides upstream's keys, `boot.cfg` here understands `show-ps-menu={on|off}`.
 
 ## Commands this build adds
 
-Three, on top of upstream's. `boot.c`'s command table is a vendored array
-that cannot be extended from outside, so [src/prompt.c](src/prompt.c) is a
-copy of the vendored prompt with a second table consulted first;
-`doc/support-netbsd.md` has the detail.
+Three of its own, plus more in upstream's `version`. `boot.c`'s command table
+is a vendored array that cannot be extended from outside, so
+[src/prompt.c](src/prompt.c) is a copy of the vendored prompt with a second
+table consulted first; `doc/support-netbsd.md` has the detail. An entry there
+with a name upstream also has shadows it, which is how `version` is extended
+rather than replaced.
 
 | | what it does |
 | --- | --- |
 | `lspart` | the partitions this loader can boot from, one line each: device name, label, partition type, and what was found installed there. The device column is what `boot` takes, so a line is something that can be typed. ESPs are left out. |
 | `ps-menu [seconds]` | the same partitions as a numbered menu, less the ones nothing here can boot. `RETURN` or the timeout (default 10 s) takes the first, a digit takes that one, any other key returns to the prompt. With exactly one candidate there is nothing to choose, so it is booted without a list. |
 | `show-ps-menu [{on\|off}]` | whether `ps-menu` runs by itself when there is no menu to show. Default `on`; `off` restores upstream's countdown through `netbsd`, `netbsd.gz`, `onetbsd` and the rest. With no argument it says which it is. Also a `boot.cfg` key. |
+| `version` (and `ver`) | upstream's output, then what this binary was built from and with — see below. |
+
+What the four added lines of `version` say ([src/buildinfo.c](src/buildinfo.c)):
+
+```
+Base            : NetBSD efiboot 2.16
+Options         : acpi multiboot2 freebsd linux zfs, timeout 5
+File systems    : ffsv1 ffsv2 msdos cd9660 ext2 minixfs3 zfs
+Compiler        : gcc 13.3.0
+```
+
+`Base` is upstream's own version number, read out of the vendored
+`sys/stand/efiboot/version` at build time, which this tree's `Revision 1.0`
+would otherwise hide. `Options` is the `EFIBOOT_*` knobs that are compiled in
+(`none` when none of them are) with the built-in boot timeout; since every
+one of them is a compile-time choice, two `bootx64.efi` files can differ in
+which systems they boot with nothing else to tell them apart. `File systems`
+mirrors `file_system[]` in [src/conf.c](src/conf.c) — `struct fs_ops` has no
+name in it, so that list cannot be read off at run time and a file system
+added there has to be added to `src/buildinfo.c` too.
 
 The automatic run is silent when there is nothing to offer, so a netboot or a
 machine with nothing recognisable on its disks behaves exactly as before, and
@@ -174,6 +196,7 @@ src/                     local sources that replace vendored ones
                           either: exec_hook.c, which picks the loader)
 src/version              this build's version (1.0), which vers.c is made
                          from; see "How this differs" below
+src/buildinfo.c          "version" with the build options added to it
 src/bootcfg.c            where boot.cfg is looked for (see above)
 src/lspart.c             the "lspart" and "ps-menu" commands (src/psmenu.c),
                          with src/prompt.c to reach them

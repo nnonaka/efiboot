@@ -167,7 +167,10 @@ The commands live in [src/lspart.c](../src/lspart.c) and
 table is a vendored array that cannot be extended from outside, and
 `docommand()` calls it from the same file as the prompt, so
 [src/prompt.c](../src/prompt.c) is a copy of the vendored prompt with a
-second table consulted first; `help` lists both.
+second table consulted first; `help` lists both. A local entry whose name
+upstream also has shadows the vendored one, which is how
+[src/buildinfo.c](../src/buildinfo.c) adds the build options to `version`
+instead of replacing the command — see the README.
 
 ## Verified
 

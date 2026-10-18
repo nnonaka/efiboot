@@ -147,6 +147,13 @@ static const struct boot_command local_commands[] = {
 	{ "lspart",	command_lspart,		"lspart" },
 	{ "ps-menu",	command_psmenu,		"ps-menu [timeout]" },
 	{ "show-ps-menu", command_showpsmenu,	"show-ps-menu [{on|off}]" },
+	/*
+	 * Shadows boot.c's own entries: command_versionbuild() calls
+	 * command_version() and adds to what it printed.  No c_help, since
+	 * "help" lists the vendored "version" already.
+	 */
+	{ "version",	command_versionbuild,	NULL },
+	{ "ver",	command_versionbuild,	NULL },
 	{ NULL,		NULL,			NULL },
 };
 
@@ -157,7 +164,8 @@ local_help(void)
 	int i;
 
 	for (i = 0; local_commands[i].c_name != NULL; i++)
-		printf("%s\n", local_commands[i].c_help);
+		if (local_commands[i].c_help != NULL)
+			printf("%s\n", local_commands[i].c_help);
 }
 
 void

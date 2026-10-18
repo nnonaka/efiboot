@@ -62,6 +62,12 @@ LDSCRIPT	= $(GNUEFI)/gnuefi/elf_$(GNUEFIARCH)_efi.lds
 # This build's own version, not $(EFI)/version -- see src/version.
 VERSIONFILE	= src/version
 
+#	Upstream's number, for "version" to print as "Base": the last version
+#	in the vendored version file, read the way newvers_stand.sh reads it.
+BASEREVFILE	= $(EFI)/version
+BASEREV		:= $(shell awk -F: '$$1 ~ /^[0-9.]*$$/ { it = $$1; } \
+		       END { print it }' $(BASEREVFILE))
+
 #
 #	Sources.
 #
@@ -277,6 +283,12 @@ ifneq ($(EFIBOOT_FREEBSD)$(EFIBOOT_LINUX),nono)
 $(call toobj,$(EFI)/exec.c):	XCPPFLAGS = -Dexec_netbsd=exec_netbsd_efiboot
 endif
 
+#	"version" prints what upstream's version number was; only this file
+#	needs it, so a re-vendor does not rebuild the tree.  The prerequisite
+#	that goes with it is below "all", where a real rule cannot take the
+#	default goal.
+$(call toobj,src/buildinfo.c):	XCPPFLAGS = -DEFIBOOT_BASE_REV='"$(BASEREV)"'
+
 #	Likewise src/bootcfg.c is the parsebootconf() boot.c calls.
 $(call toobj,$(EFI)/bootmenu.c):	XCPPFLAGS = \
 	-Dparsebootconf=parsebootconf_efiboot
@@ -295,6 +307,9 @@ Q = @
 endif
 
 all: $(O)/$(PROG)
+
+#	-DEFIBOOT_BASE_REV comes out of the vendored version file: re-read it.
+$(call toobj,src/buildinfo.c):	$(BASEREVFILE)
 
 #	Flags live in these files, so a change to them invalidates the objects.
 $(ALL_OBJS): $(MAKEFILE_LIST)

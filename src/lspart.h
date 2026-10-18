@@ -30,4 +30,7 @@ void		command_psmenu(char *);
 void		command_showpsmenu(char *);
 void		psmenu_auto(void);
 
+/* src/buildinfo.c */
+void		command_versionbuild(char *);
+
 #endif /* !_EFIBOOT_LSPART_H */
