@@ -114,7 +114,9 @@ mk/bootx64.mk            per target config (mirrors bootx64/Makefile)
 mk/bootia32.mk           per target config (mirrors bootia32/Makefile)
 src/                     local sources that replace vendored ones
                          (networking: conf.c, efinet_pxe.c;
-                          EFIBOOT_FREEBSD: exec_freebsd.c, efiblock.c, ...;
+                          always: efiblock.c, ext2fs.c (fixed copies of
+                          vendored files, see their head comments);
+                          EFIBOOT_FREEBSD: exec_freebsd.c, ...;
                           EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
                           either: exec_hook.c, which picks the loader)
 doc/                     what each bootable system needs (support-*.md)

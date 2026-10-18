@@ -115,7 +115,7 @@ endif
 
 #	The block layer.  src/efiblock.c replaces the vendored one, to reach
 #	FreeBSD slices and MINIX partitions.
-PROG_SRCS	+= $(EFIBOOT_SRCS.block)
+PROG_SRCS	+= $(EFIBOOT_SRCS.block) $(EFIBOOT_SRCS.ext2)
 
 #	Booting other systems.  src/exec_hook.c provides exec_netbsd() and
 #	dispatches on what the file turns out to be, so the vendored exec.c is

@@ -16,7 +16,8 @@ one-liners that upstream's efiboot leaves out:
   unconditionally — but netminix's `conf.c` never registers it, so a MINIX
   file system could not be opened. (The MINIX tree's own `conf.c` registers
   it under `SUPPORT_MINIXFS3`; here the source is always compiled, so it is
-  always registered. `ext2fs` is in the same position and still unregistered.)
+  always registered. `ext2fs` was in the same position — see
+  [support-linux.md](support-linux.md), which is where registering it led.)
 * The MINIX MFS GPT type (`GPT_ENT_TYPE_MINIX_MFS`, defined in
   `sys/sys/disklabel_gpt.h` and referenced by nothing in netminix) is now in
   the type table in [src/efiblock.c](../src/efiblock.c). Without it the

@@ -48,9 +48,10 @@
  *	gpart(8) has, are recognised too.  (freebsd-zfs needs nothing here:
  *	src/zfs/efizfs.c probes every block device itself.)
  *
- *	The MINIX MFS GPT type is recognised, which is what the partitions of
- *	a MINIX live image are; without it they are skipped and the kernel on
- *	them cannot be reached.  Marked "MINIX" below.
+ *	The MINIX MFS and Linux data GPT types are recognised, which is what
+ *	the partitions of a MINIX live image and of a Linux disk are; without
+ *	them they are skipped and whatever is on them cannot be reached.
+ *	Marked "MINIX" and "Linux" below.
  */
 
 #define FSTYPENAMES
@@ -446,6 +447,8 @@ static const struct {
 	{ GPT_ENT_TYPE_FREEBSD,			FS_BSDFFS },	/* a whole slice */
 	/* MINIX: what distrib/.../liveimage writes */
 	{ GPT_ENT_TYPE_MINIX_MFS,		FS_MINIXFS3 },
+	/* Linux: so that an ext2 /boot can be read */
+	{ GPT_ENT_TYPE_LINUX_DATA,		FS_EX2FS },
 };
 
 static int

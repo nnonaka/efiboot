@@ -61,6 +61,10 @@ EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
 # type, which is why it replaces $(EFI)/efiblock.c.  See its head comment.
 EFIBOOT_SRCS.block	= src/efiblock.c
 
+# The ext2 reader: the vendored one with the three fixes its head comment
+# describes, which is why it replaces $(SA)/ext2fs.c.
+EFIBOOT_SRCS.ext2	= src/ext2fs.c
+
 # FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).
 EFIBOOT_SRCS.freebsd	= src/exec_freebsd.c src/fbsd_module.c \
 			  src/fbsd_conf.c src/freebsd_tramp.S
@@ -110,7 +114,6 @@ LIBSA_SRCS = \
 	$(SA)/dosfs.c \
 	$(SA)/errno.c \
 	$(SA)/exit.c \
-	$(SA)/ext2fs.c \
 	$(SA)/ffs_bswap.c \
 	$(SA)/ffsv1.c \
 	$(SA)/ffsv2.c \
