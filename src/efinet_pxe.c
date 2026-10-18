@@ -34,9 +34,6 @@
 
 #include "efiboot.h"
 
-#include <netinet/in.h>
-#include <netinet/in_systm.h>
-
 #include <lib/libsa/net.h>		/* myip, rootip, netmask, bootfile */
 #include <lib/libsa/saerrno.h>
 

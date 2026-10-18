@@ -70,16 +70,12 @@ for d in sys/sys sys/ufs sys/fs/cd9660 sys/fs/msdosfs \
 	copy_tree "$d" -name '*.h'
 done
 
-# The networking trees are big and only a handful of headers are reachable
-# from libsa/net.h (-> <net/if_ether.h>, ...), which the bootloader still
-# includes for its address types, so take just those.
-# netinet6/in6.h comes in via netinet/in.h, altq/if_altq.h via net/if.h.
-# If a new knob or port needs more of them, add the files here.
-copy_files sys/net dlt.h ethertypes.h if.h if_arp.h if_ether.h if_stats.h \
-    net_stats.h pfil.h radix.h route.h
-copy_files sys/netinet in.h in_systm.h ip.h ip_var.h udp.h udp_var.h
-copy_files sys/netinet6 in6.h
-copy_files sys/altq if_altq.h
+# sys/{net,netinet,netinet6,altq} are deliberately not copied.  They were
+# only ever reachable through <lib/libsa/net.h>, which every source pulls in
+# via efiboot.h, and src/include/lib/libsa/net.h shadows that header with the
+# handful of names the loader still uses -- see its head comment.  A knob or
+# port that brings back libsa's IP stack needs them again (18 files; the list
+# is in this script's history).
 
 echo "== the bootloader itself"
 copy_tree sys/stand/efiboot -name '*.c' -o -name '*.h' -o -name '*.S' \

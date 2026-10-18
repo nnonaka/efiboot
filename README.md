@@ -119,6 +119,7 @@ src/                     local sources that replace vendored ones
                           EFIBOOT_FREEBSD: exec_freebsd.c, ...;
                           EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
                           either: exec_hook.c, which picks the loader)
+src/include/             headers that shadow vendored ones (lib/libsa/net.h)
 doc/                     what each bootable system needs (support-*.md)
 tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff
 tests/ufs2get.py         reads one file out of a UFS2 image, to get a kernel
@@ -194,8 +195,9 @@ What the backend does:
   still lists the interfaces (now with a `dhcp` flag), and `efifdt.c` still
   gets the booted MAC address.
 
-Gone with it: NFS root (`nfs_mount`, bootparam, RPC), RARP, and the libsa
-`netif` layer. DHCP deliberately never sets `rootpath`, so `devopen()` always
+Gone with it: NFS root (`nfs_mount`, bootparam, RPC), RARP, the libsa `netif`
+layer, and — since nothing reachable needed them any more — the
+`sys/{net,netinet,netinet6,altq}` headers themselves (see Re-syncing below). DHCP deliberately never sets `rootpath`, so `devopen()` always
 lands on TFTP. `net0:` is still the device name and `boot.cfg` is unaffected.
 There is no switch back — an image with libsa's stack means the vendored
 `conf.c`, `dev_net.c`, `efinet.c` and `efipxe.c`, plus `LIBSA_SRCS.net` and
@@ -333,15 +335,17 @@ the x86 `sys/arch/*/include`, `common/include`), so flipping the
 `EFIBOOT_*`/`SUPPORT_*` knobs does not need another trip to the full tree. If a
 sync adds or removes source files, update `mk/sources.mk` to match.
 
-The one exception is the networking headers. `sys/{net,netinet,netinet6,altq}`
-are large and only 18 files in them are reachable from `libsa/net.h`
-(→ `<net/if_ether.h>`, and transitively `netinet/in.h` → `<netinet6/in6.h>`,
-`net/if.h` → `<altq/if_altq.h>`), so the script names those 18 explicitly
-instead of copying 186 files. They are still needed with libsa's IP stack
-gone, because `prompt.c`, `efigetsecs.c` and `src/efinet_pxe.c` include
-`libsa/net.h` for the address types and `bootfile[]`/`rootpath[]` — without
-them the build stops at `libsa/net.h:41`. A port that needs more of those
-trees has to add the files to the list in the script.
+`sys/{net,netinet,netinet6,altq}` are not copied at all. They used to be,
+because `sys/stand/efiboot/efiboot.h` includes `<net.h>` and the vendored
+`libsa/net.h` pulls in `<net/if_ether.h>`, `<netinet/in.h>`,
+`<netinet/in_systm.h>` and `<lib/libsa/iodesc.h>` behind it — so every source
+in the bootloader depended on four header trees for, as it turned out, six
+names. [src/include/lib/libsa/net.h](src/include/lib/libsa/net.h) shadows that
+header (`src/include` comes first in the include path) with just those names,
+[src/globals.c](src/globals.c) replaces `libsa/globals.c`, which defined them
+with `<netinet/in.h>` types, and `inet_addr.c` left the build with the IP
+stack that called it. A port that brings libsa's networking back needs the 18
+headers again; the list is in the sync script's history.
 
 ## Known limits
 

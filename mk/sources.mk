@@ -45,8 +45,10 @@ EFIBOOT_SRCS = \
 
 # Networking: DHCP and TFTP are left to the firmware's EFI_PXE_BASE_CODE
 # protocol, so these replace the vendored conf.c, dev_net.c, efinet.c and
-# efipxe.c, and libsa's IP stack is not built at all.
-EFIBOOT_SRCS.net	= src/conf.c src/efinet_pxe.c
+# efipxe.c, and libsa's IP stack is not built at all.  src/globals.c replaces
+# libsa's, which needs <netinet/in.h>; src/include/lib/libsa/net.h shadows
+# the header that pulled in the networking trees.
+EFIBOOT_SRCS.net	= src/conf.c src/efinet_pxe.c src/globals.c
 
 # ZFS (EFIBOOT_ZFS).  The reader is FreeBSD's, vendored under freebsd/;
 # src/zfs/efizfs.c includes zfsimpl.c (and through it zfssubr.c and the
@@ -95,7 +97,8 @@ LIBFDT_SRCS = \
 
 # libsa, as configured by Makefile.efiboot (SA_USE_LOADFILE, SA_USE_CREAD,
 # SA_ENABLE_LS_OP, SA_ENABLE_BIENDIAN), less the IP stack (no SA_INCLUDE_NET).
-# globals.c stays: boot.c and devopen.c use bootfile[] and rootpath[].
+# globals.c is src/globals.c here, and inet_addr.c is gone with libsa's IP
+# stack: nothing calls it, and it was the last source needing <netinet/in.h>.
 LIBSA_SRCS = \
 	$(LIBC)/stdlib/getopt.c \
 	$(LIBC)/string/bcopy.c \
@@ -122,7 +125,6 @@ LIBSA_SRCS = \
 	$(SA)/fstat.c \
 	$(SA)/getfile.c \
 	$(SA)/gets.c \
-	$(SA)/globals.c \
 	$(SA)/ioctl.c \
 	$(SA)/lfsv1.c \
 	$(SA)/lfsv2.c \
@@ -166,7 +168,6 @@ LIBKERN_SRCS = \
 	$(LIBC)/hash/sha2/sha2.c \
 	$(LIBC)/hash/sha3/keccak.c \
 	$(LIBC)/hash/sha3/sha3.c \
-	$(LIBC)/inet/inet_addr.c \
 	$(LIBC)/md/md4c.c \
 	$(LIBC)/md/md5c.c \
 	$(LIBC)/stdlib/heapsort.c \

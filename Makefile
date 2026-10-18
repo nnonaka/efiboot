@@ -182,6 +182,7 @@ KLINKS		= $(O)/include
 
 INCLUDES	= \
 	-I$(KLINKS) \
+	-Isrc/include \
 	-I$(GNUEFI)/inc -I$(GNUEFI)/inc/$(GNUEFIARCH) -I$(GNUEFI)/inc/protocol \
 	-Isys -I$(EFI) -I$(EFI)/$(TARGET) -I$(SA) \
 	-Icommon/include -Icommon/include/libc \
