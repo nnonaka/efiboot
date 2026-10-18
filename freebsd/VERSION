@@ -1,0 +1,6 @@
+# Vendored FreeBSD standalone ZFS reader, see tools/update-freebsd-zfs.sh.
+source:  /home/nao/work/freebsd/freebsd-src
+version: 15.1-STABLE
+commit:  3720eae2ba39
+files:   sys/cddl/boot/zfs/, stand/libsa/zfs/{zfsimpl,nvlist,list}.c, lz4/,
+         and the OpenZFS headers they include.  Unmodified.

@@ -1,0 +1,600 @@
+/*
+ * ZFS support for efiboot.
+ *
+ * The pool reader is FreeBSD's, vendored unmodified under freebsd/ (see
+ * tools/update-freebsd-zfs.sh).  This file is the part that is ours: it
+ * feeds the reader with disk reads done through the firmware, and presents
+ * what it finds to libsa as a device ("zfs") plus a file system.
+ *
+ * Paths look like the ones FreeBSD's loader uses:
+ *
+ *	zfs:zroot/ROOT/default:/boot/kernel/kernel
+ *	zfs:zroot:/boot/kernel/kernel		(the pool's bootfs, or its
+ *	zfs:/boot/kernel/kernel			 root dataset; and with only
+ *						 one pool, the pool name may
+ *						 be left out entirely)
+ *
+ * Only reading is implemented, which is all a bootloader needs.
+ */
+
+#include "efizfs_compat.h"
+
+#include "nvlist.h"
+#include "libzfs.h"
+
+/*
+ * The reader is one translation unit: zfsimpl.c pulls in zfssubr.c, which
+ * pulls in the checksum and compression code.
+ */
+#include "zfsimpl.c"
+
+#undef ASSERT			/* ours, from the shim; gnu-efi has its own */
+#include "efiboot.h"
+#include "efizfs.h"
+
+/*
+ * The allocator behind efizfs_malloc(): the firmware's pool, which is not
+ * limited to the size of efiboot's heap.
+ */
+void *
+efizfs_pool_alloc(size_t len)
+{
+	EFI_STATUS status;
+	void *ptr;
+
+	status = uefi_call_wrapper(BS->AllocatePool, 3, EfiLoaderData, len,
+	    &ptr);
+
+	return EFI_ERROR(status) ? NULL : ptr;
+}
+
+void
+efizfs_pool_free(void *ptr)
+{
+
+	(void)uefi_call_wrapper(BS->FreePool, 1, ptr);
+}
+
+/*
+ * The file system, for devopen() to put at the head of file_system[].  It
+ * lives here rather than in conf.c so that the EFIBOOT_NET=libsa
+ * configuration, which uses the vendored conf.c, still links.
+ */
+struct fs_ops zfs_fs_ops = FS_OPS(efi_zfs_fs);
+
+struct efizfs_vdev {
+	EFI_BLOCK_IO	*bio;
+	EFI_DISK_IO	*dio;
+};
+
+struct efizfs_file {
+	dnode_phys_t	f_dnode;
+	uint64_t	f_objnum;
+	off_t		f_seekp;
+	struct zfsmount	*f_mount;
+};
+
+static bool		 efizfs_probed;
+static char		 efizfs_bootds[ZFS_MAXNAMELEN + 8];
+			/* "zfs:pool/dataset" of the last dataset opened */
+
+/*
+ * Read from a leaf vdev.  Offsets and sizes are not necessarily multiples of
+ * the block size, so prefer the Disk I/O protocol, which handles that, and
+ * fall back to Block I/O with a bounce buffer.
+ */
+static int
+efizfs_phys_read(vdev_t *vdev __unused, void *priv, off_t offset, void *buf,
+    size_t bytes)
+{
+	struct efizfs_vdev *dev = priv;
+	EFI_STATUS status;
+	EFI_BLOCK_IO_MEDIA *media;
+	UINT64 start, end, nblk;
+	UINT32 bsize;
+	char *bounce;
+
+	if (dev->dio != NULL) {
+		status = uefi_call_wrapper(dev->dio->ReadDisk, 5, dev->dio,
+		    dev->bio->Media->MediaId, offset, bytes, buf);
+		return EFI_ERROR(status) ? EIO : 0;
+	}
+
+	media = dev->bio->Media;
+	bsize = media->BlockSize;
+	if (bsize == 0)
+		return EIO;
+
+	if ((offset % bsize) == 0 && (bytes % bsize) == 0) {
+		status = uefi_call_wrapper(dev->bio->ReadBlocks, 5, dev->bio,
+		    media->MediaId, offset / bsize, bytes, buf);
+		return EFI_ERROR(status) ? EIO : 0;
+	}
+
+	start = rounddown2((UINT64)offset, bsize);
+	end = roundup2((UINT64)offset + bytes, bsize);
+	nblk = end - start;
+	bounce = alloc(nblk);
+	if (bounce == NULL)
+		return ENOMEM;
+	status = uefi_call_wrapper(dev->bio->ReadBlocks, 5, dev->bio,
+	    media->MediaId, start / bsize, nblk, bounce);
+	if (!EFI_ERROR(status))
+		memcpy(buf, bounce + (offset - start), bytes);
+	dealloc(bounce, nblk);
+
+	return EFI_ERROR(status) ? EIO : 0;
+}
+
+static int
+efizfs_phys_write(vdev_t *vdev __unused, off_t offset __unused,
+    void *buf __unused, size_t bytes __unused)
+{
+	return EROFS;
+}
+
+/*
+ * How big the device behind a vdev is; the reader needs it to find the two
+ * labels at the end of the device.
+ */
+uint64_t
+ldi_get_size(void *priv)
+{
+	struct efizfs_vdev *dev = priv;
+	EFI_BLOCK_IO_MEDIA *media = dev->bio->Media;
+
+	return (uint64_t)(media->LastBlock + 1) * media->BlockSize;
+}
+
+/*
+ * OpenZFS's list.c calls this from its VERIFY macros.
+ */
+void
+vpanic(const char *fmt, va_list ap)
+{
+
+	vprintf(fmt, ap);
+	panic("zfs");
+}
+
+/*
+ * Offer every block device the firmware knows about to the pool reader.  A
+ * vdev is usually a partition, which UEFI hands out as its own Block I/O
+ * handle, so there is no need to understand partition tables here.
+ */
+void
+efi_zfs_probe(void)
+{
+	EFI_BLOCK_IO *bio;
+	EFI_DISK_IO *dio;
+	EFI_HANDLE *handles;
+	EFI_STATUS status;
+	struct efizfs_vdev *dev;
+	spa_t *spa;
+	UINTN i, nhandles;
+
+	zfs_init();
+
+	status = LibLocateHandle(ByProtocol, &BlockIoProtocol, NULL,
+	    &nhandles, &handles);
+	if (EFI_ERROR(status) || nhandles == 0)
+		return;
+
+	for (i = 0; i < nhandles; i++) {
+		status = uefi_call_wrapper(BS->HandleProtocol, 3, handles[i],
+		    &BlockIoProtocol, (void **)&bio);
+		if (EFI_ERROR(status) || bio->Media == NULL ||
+		    !bio->Media->MediaPresent)
+			continue;
+
+		status = uefi_call_wrapper(BS->HandleProtocol, 3, handles[i],
+		    &DiskIoProtocol, (void **)&dio);
+		if (EFI_ERROR(status))
+			dio = NULL;
+
+		dev = alloc(sizeof(*dev));
+		if (dev == NULL)
+			break;
+		dev->bio = bio;
+		dev->dio = dio;
+
+		spa = NULL;
+		if (vdev_probe(efizfs_phys_read, efizfs_phys_write, dev,
+		    &spa) != 0 || spa == NULL) {
+			dealloc(dev, sizeof(*dev));
+			continue;
+		}
+	}
+
+	FreePool(handles);
+}
+
+void
+efi_zfs_show(void)
+{
+	spa_t *spa;
+
+	if (STAILQ_EMPTY(&zfs_pools)) {
+		printf("no ZFS pools found\n");
+		return;
+	}
+
+	STAILQ_FOREACH(spa, &zfs_pools, spa_link) {
+		char dsname[ZFS_MAXNAMELEN];
+		uint64_t rootid;
+
+		printf("zfs:%s", spa->spa_name);
+		if (zfs_spa_init(spa) == 0 &&
+		    zfs_get_root(spa, &rootid) == 0 &&
+		    zfs_rlookup(spa, rootid, dsname) == 0 && dsname[0] != '\0')
+			printf(" (boots %s/%s)", spa->spa_name, dsname);
+		printf("\n");
+	}
+}
+
+bool
+efi_zfs_found(void)
+{
+	return !STAILQ_EMPTY(&zfs_pools);
+}
+
+/*
+ * "pool/dataset", "pool" or "" -- return the pool and the dataset's object
+ * number.  With no pool named, the only pool is used.
+ */
+static int
+efizfs_parse_dataset(const char *spec, spa_t **spap, uint64_t *objnum)
+{
+	char poolname[ZFS_MAXNAMELEN];
+	const char *slash;
+	spa_t *spa;
+	size_t len;
+	int rv;
+
+	slash = NULL;
+	if (*spec == '\0') {
+		spa = STAILQ_FIRST(&zfs_pools);
+		if (spa == NULL || STAILQ_NEXT(spa, spa_link) != NULL)
+			return ENXIO;	/* no pool, or ambiguous */
+	} else {
+		slash = strchr(spec, '/');
+		len = slash == NULL ? strlen(spec) : (size_t)(slash - spec);
+		if (len == 0 || len >= sizeof(poolname))
+			return EINVAL;
+		memcpy(poolname, spec, len);
+		poolname[len] = '\0';
+
+		STAILQ_FOREACH(spa, &zfs_pools, spa_link)
+			if (strcmp(spa->spa_name, poolname) == 0)
+				break;
+		if (spa == NULL)
+			return ENXIO;
+	}
+
+	if (zfs_spa_init(spa) != 0)
+		return EIO;
+
+	slash = strchr(spec, '/');
+	if (slash == NULL) {
+		/* Whole pool: the bootfs property, or its root dataset. */
+		if ((rv = zfs_get_root(spa, objnum)) != 0)
+			return rv;
+	} else {
+		/* The dataset name is relative to the pool's root. */
+		if ((rv = zfs_lookup_dataset(spa, slash + 1, objnum)) != 0)
+			return rv;
+	}
+
+	*spap = spa;
+
+	return 0;
+}
+
+/*
+ * devsw entry.  efi_zfs_open() has already split the path.
+ */
+int
+efi_zfs_dev_open(struct open_file *f, ...)
+{
+	struct zfsmount *mount;
+	const char *dataset;
+	char dsname[ZFS_MAXNAMELEN];
+	spa_t *spa;
+	uint64_t objnum;
+	va_list ap;
+	int rv;
+
+	va_start(ap, f);
+	dataset = va_arg(ap, const char *);
+	va_end(ap);
+
+	rv = efizfs_parse_dataset(dataset, &spa, &objnum);
+	if (rv != 0)
+		return rv;
+
+	mount = calloc(1, sizeof(*mount));
+	if (mount == NULL)
+		return ENOMEM;
+
+	rv = zfs_mount_impl(spa, objnum, mount);
+	if (rv != 0) {
+		free(mount);
+		return rv;
+	}
+	if (mount->objset.os_type != DMU_OST_ZFS) {
+		free(mount);
+		return EINVAL;
+	}
+
+	f->f_devdata = mount;
+
+	/*
+	 * Remember what we booted from: exec_freebsd() asks for it after the
+	 * file has been closed again, to fill in vfs.root.mountfrom.
+	 */
+	if (zfs_rlookup(spa, objnum, dsname) == 0)
+		snprintf(efizfs_bootds, sizeof(efizfs_bootds), "zfs:%s%s%s",
+		    spa->spa_name, dsname[0] != '\0' ? "/" : "", dsname);
+
+	return 0;
+}
+
+int
+efi_zfs_dev_close(struct open_file *f)
+{
+	struct zfsmount *mount = f->f_devdata;
+
+	if (mount != NULL)
+		free(mount);
+	f->f_devdata = NULL;
+
+	return 0;
+}
+
+int
+efi_zfs_dev_strategy(void *devdata __unused, int rw __unused,
+    daddr_t dblk __unused, size_t size __unused, void *buf __unused,
+    size_t *rsize __unused)
+{
+	return EIO;		/* no raw access to a pool */
+}
+
+/*
+ * "zfs:[pool[/dataset]]:/path", or "zfs:/path" for the only pool.
+ */
+int
+efi_zfs_open(struct open_file *f, const char *fname, char **file)
+{
+	static char dataset[ZFS_MAXNAMELEN];
+	const char *spec, *path;
+	size_t len;
+	int n, rv;
+
+	if (strncmp(fname, "zfs:", 4) != 0)
+		return EINVAL;
+
+	/* Scan for pools the first time someone asks for one. */
+	if (!efizfs_probed) {
+		efizfs_probed = true;
+		efi_zfs_probe();
+		if (efi_zfs_found())
+			efi_zfs_show();
+	}
+	if (!efi_zfs_found())
+		return ENXIO;
+
+	spec = fname + 4;
+	path = strchr(spec, ':');
+	if (path == NULL) {
+		/* "zfs:/path": no pool named. */
+		if (*spec != '/')
+			return EINVAL;
+		path = spec;
+		len = 0;
+	} else {
+		len = path - spec;
+		path++;
+	}
+	if (len >= sizeof(dataset))
+		return EINVAL;
+	memcpy(dataset, spec, len);
+	dataset[len] = '\0';
+
+	for (n = 0; n < ndevs; n++)
+		if (strcmp(DEV_NAME(&devsw[n]), "zfs") == 0) {
+			f->f_dev = &devsw[n];
+			break;
+		}
+	if (n == ndevs)
+		return ENXIO;
+
+	rv = DEV_OPEN(f->f_dev)(f, dataset);
+	if (rv != 0)
+		return rv;
+
+	*file = __UNCONST(path);
+
+	return 0;
+}
+
+/*
+ * The file system.  All of the work is in the reader; these just keep an
+ * offset and hand dnode_read() the right arguments.
+ */
+__compactcall int
+efi_zfs_fs_open(const char *path, struct open_file *f)
+{
+	struct efizfs_file *fp;
+	struct zfsmount *mount;
+	int rv;
+
+	if (f->f_dev == NULL || strcmp(DEV_NAME(f->f_dev), "zfs") != 0)
+		return EINVAL;
+
+	mount = f->f_devdata;
+	if (mount == NULL)
+		return ENXIO;
+
+	fp = calloc(1, sizeof(*fp));
+	if (fp == NULL)
+		return ENOMEM;
+
+	rv = zfs_lookup(mount, path, &fp->f_dnode, &fp->f_objnum);
+	if (rv != 0) {
+		free(fp);
+		return rv;
+	}
+	fp->f_mount = mount;
+	f->f_fsdata = fp;
+
+	return 0;
+}
+
+__compactcall int
+efi_zfs_fs_close(struct open_file *f)
+{
+	struct efizfs_file *fp = f->f_fsdata;
+
+	if (fp != NULL)
+		free(fp);
+	f->f_fsdata = NULL;
+
+	return 0;
+}
+
+__compactcall int
+efi_zfs_fs_read(struct open_file *f, void *buf, size_t size, size_t *resid)
+{
+	struct efizfs_file *fp = f->f_fsdata;
+	struct stat sb;
+	size_t n;
+	int rv;
+
+	rv = zfs_dnode_stat(fp->f_mount->spa, &fp->f_dnode, &sb,
+	    fp->f_mount->fsid_guid, fp->f_objnum);
+	if (rv != 0)
+		return rv;
+
+	n = size;
+	if (fp->f_seekp + (off_t)n > sb.st_size)
+		n = sb.st_size - fp->f_seekp;
+
+	if (n != 0) {
+		rv = dnode_read(fp->f_mount->spa, &fp->f_dnode, fp->f_seekp,
+		    buf, n);
+		if (rv != 0)
+			return rv;
+		fp->f_seekp += n;
+	}
+
+	if (resid != NULL)
+		*resid = size - n;
+
+	return 0;
+}
+
+__compactcall int
+efi_zfs_fs_write(struct open_file *f __unused, void *buf __unused,
+    size_t size __unused, size_t *resid __unused)
+{
+	return EROFS;
+}
+
+__compactcall off_t
+efi_zfs_fs_seek(struct open_file *f, off_t offset, int where)
+{
+	struct efizfs_file *fp = f->f_fsdata;
+	struct stat sb;
+	off_t off;
+
+	if (zfs_dnode_stat(fp->f_mount->spa, &fp->f_dnode, &sb,
+	    fp->f_mount->fsid_guid, fp->f_objnum) != 0) {
+		errno = EIO;
+		return -1;
+	}
+
+	switch (where) {
+	case SEEK_SET:
+		off = offset;
+		break;
+	case SEEK_CUR:
+		off = fp->f_seekp + offset;
+		break;
+	case SEEK_END:
+		off = sb.st_size + offset;
+		break;
+	default:
+		errno = EINVAL;
+		return -1;
+	}
+	if (off < 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	fp->f_seekp = off;
+
+	return fp->f_seekp;
+}
+
+__compactcall int
+efi_zfs_fs_stat(struct open_file *f, struct stat *sb)
+{
+	struct efizfs_file *fp = f->f_fsdata;
+
+	return zfs_dnode_stat(fp->f_mount->spa, &fp->f_dnode, sb,
+	    fp->f_mount->fsid_guid, fp->f_objnum);
+}
+
+__compactcall void
+efi_zfs_fs_ls(struct open_file *f, const char *pattern)
+{
+	struct efizfs_file *fp = f->f_fsdata;
+	const spa_t *spa = fp->f_mount->spa;
+	mzap_phys_t *mz;
+	mzap_ent_phys_t *mze;
+	struct stat sb;
+	size_t size;
+	int i;
+
+	if (zfs_dnode_stat(spa, &fp->f_dnode, &sb, fp->f_mount->fsid_guid,
+	    fp->f_objnum) != 0 || !S_ISDIR(sb.st_mode)) {
+		printf("not a directory\n");
+		return;
+	}
+
+	size = fp->f_dnode.dn_datablkszsec << SPA_MINBLOCKSHIFT;
+	mz = alloc(size);
+	if (mz == NULL)
+		return;
+
+	if (dnode_read(spa, &fp->f_dnode, 0, mz, size) != 0 ||
+	    mz->mz_block_type != ZBT_MICRO) {
+		/* fat ZAP: too much machinery for a directory listing */
+		printf("(directory too large to list)\n");
+		dealloc(mz, size);
+		return;
+	}
+
+	for (i = 0; i < (int)(size / MZAP_ENT_LEN) - 1; i++) {
+		mze = &mz->mz_chunk[i];
+		if (mze->mze_name[0] == '\0')
+			continue;
+		if (pattern != NULL && *pattern != '\0' &&
+		    fnmatch(pattern, mze->mze_name) != 0)
+			continue;
+		printf("%s\n", mze->mze_name);
+	}
+
+	dealloc(mz, size);
+}
+
+/*
+ * What to tell a FreeBSD kernel to mount as root, for the dataset we booted
+ * from: "zfs:pool/dataset".  Returns NULL if we did not boot from ZFS.
+ */
+const char *
+efi_zfs_rootfs(void)
+{
+
+	return efizfs_bootds[0] != '\0' ? efizfs_bootds : NULL;
+}

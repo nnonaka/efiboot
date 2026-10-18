@@ -39,6 +39,9 @@
 #ifdef EFIBOOT_ACPI
 #include "efiacpi.h"
 #endif
+#ifdef EFIBOOT_ZFS
+#include "zfs/efizfs.h"
+#endif
 #include "efifreebsd.h"
 
 #ifndef EFIBOOT_X86
@@ -487,6 +490,32 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 	size_t len;
 
 	out = fbsd_phys(k, addr);
+
+#ifdef EFIBOOT_ZFS
+	/*
+	 * Booted from ZFS: tell the kernel which dataset to mount, unless the
+	 * user named one.  (It still needs zfs.ko, which this loader cannot
+	 * preload -- see the README.)
+	 */
+	if (strstr(k->args == NULL ? "" : k->args, "vfs.root.mountfrom=") ==
+	    NULL) {
+		const char *rootfs = efi_zfs_rootfs();
+
+		if (rootfs != NULL) {
+			static const char var[] = "vfs.root.mountfrom=";
+
+			memcpy(out, var, sizeof(var) - 1);
+			out += sizeof(var) - 1;
+			len = strlen(rootfs);
+			memcpy(out, rootfs, len);
+			out += len;
+			*out++ = '\0';
+			printf("boot: root on %s"
+			    " (the kernel needs zfs.ko to mount it)\n",
+			    rootfs);
+		}
+	}
+#endif
 
 #ifdef EFIBOOT_ACPI
 	/*

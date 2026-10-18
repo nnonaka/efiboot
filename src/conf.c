@@ -40,11 +40,17 @@
 #include <lib/libsa/cd9660.h>
 
 #include "efinet_pxe.h"
+#ifdef EFIBOOT_ZFS
+#include "zfs/efizfs.h"
+#endif
 
 struct devsw devsw[] = {
 	{ "efifile", efi_file_strategy, efi_file_open, efi_file_close, noioctl },
 	{ "efiblock", efi_block_strategy, efi_block_open, efi_block_close, efi_block_ioctl },
 	{ "net", efi_net_dev_strategy, efi_net_dev_open, efi_net_dev_close, noioctl },
+#ifdef EFIBOOT_ZFS
+	{ "zfs", efi_zfs_dev_strategy, efi_zfs_dev_open, efi_zfs_dev_close, noioctl },
+#endif
 };
 int ndevs = __arraycount(devsw);
 
@@ -66,3 +72,4 @@ struct fs_ops tftp_fs_ops = FS_OPS(efi_tftp);
  * leaves rootpath empty, so this is only here to satisfy the reference.
  */
 struct fs_ops nfs_fs_ops = FS_OPS(null);
+

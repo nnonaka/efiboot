@@ -1,0 +1,24 @@
+/*
+ * ZFS support for efiboot: what the rest of the loader calls.
+ */
+
+#ifndef _EFIZFS_H
+#define _EFIZFS_H
+
+void		efi_zfs_probe(void);
+void		efi_zfs_show(void);
+bool		efi_zfs_found(void);
+const char	*efi_zfs_rootfs(void);
+
+/* "zfs" device switch entry. */
+int	efi_zfs_open(struct open_file *, const char *, char **);
+int	efi_zfs_dev_open(struct open_file *, ...);
+int	efi_zfs_dev_close(struct open_file *);
+int	efi_zfs_dev_strategy(void *, int, daddr_t, size_t, void *, size_t *);
+
+/* File system, declared the way libsa wants it (see src/efinet_pxe.h). */
+FS_DEF(efi_zfs_fs);
+
+extern struct fs_ops zfs_fs_ops;
+
+#endif /* !_EFIZFS_H */

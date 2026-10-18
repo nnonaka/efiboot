@@ -77,6 +77,7 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | `EFIBOOT_FDT` | `no` | devicetree support (`efifdt.c`, `overlay.c`, libfdt) |
 | `EFIBOOT_NET` | `uefi` | `uefi`: DHCP and TFTP done by the firmware; `libsa`: upstream's own IP stack over SNP |
 | `EFIBOOT_FREEBSD` | `yes` (bootx64) | boot FreeBSD/amd64 kernels as well; `no` on bootia32 |
+| `EFIBOOT_ZFS` | `yes` (bootx64) | read ZFS pools (`zfs:pool/dataset:/path`); `no` on bootia32 |
 | `EFIBOOT_MINIX` | `no` | MINIX kernels (`exec_minix.c`); requires `EFIBOOT_FDT=yes` |
 | `EFIBOOT_TIMEOUT` | `5` | boot menu countdown |
 | `EFIBOOT_DEBUG` | `no` | `-DEFIBOOT_DEBUG` |
@@ -103,6 +104,9 @@ src/                     local sources that replace vendored ones
 tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff
 tools/sync-from-netminix.sh   re-vendor from a netminix/NetBSD source tree
 tools/update-gnu-efi.sh  re-vendor gnu-efi from upstream + apply patches/
+tools/update-freebsd-zfs.sh   re-vendor FreeBSD's ZFS reader
+freebsd/                 that reader, vendored unmodified
+src/zfs/                 the glue: disk reads, a device and a file system
 patches/gnu-efi/         the two local changes to gnu-efi
 compat/                  the three sysroot headers gnu-efi expects
                          (stdint.h, stddef.h, stdarg.h)
@@ -359,6 +363,81 @@ through the hook (`EIP=0x00400001` at its entry point), and bootia32,
 `EFIBOOT_NET=libsa`, `WERROR=yes` on both targets, `EFIBOOT_FREEBSD=no` and
 `EFIBOOT_FDT=yes EFIBOOT_MINIX=yes` all build clean.
 
+## ZFS
+
+With `EFIBOOT_ZFS=yes` (the default for bootx64) the loader can read ZFS
+pools, so a kernel can live on one:
+
+```
+boot zfs:zroot/ROOT/default:/boot/kernel/kernel
+boot zfs:zroot:/boot/kernel/kernel     # the pool's bootfs, or its root dataset
+boot zfs:/boot/kernel/kernel           # ... and with one pool, no name needed
+```
+
+The pool reader is FreeBSD's, vendored unmodified under
+[freebsd/](freebsd) (`make update-freebsd-zfs`, version recorded in
+`freebsd/VERSION`): `stand/libsa/zfs/zfsimpl.c` with the on-disk format,
+checksums and decompression from `sys/cddl/boot/zfs/`, plus `nvlist.c`,
+`list.c` and lz4. [src/zfs/efizfs.c](src/zfs/efizfs.c) is the part that is
+ours — about 500 lines:
+
+* every Block I/O handle the firmware has is offered to `vdev_probe()`, so
+  partitions, whole disks and multi-vdev pools all work without this loader
+  knowing anything about partition tables. Reads go through the Disk I/O
+  protocol when the firmware offers it (arbitrary offsets), otherwise Block
+  I/O with a bounce buffer;
+* a `zfs` device switch entry and a libsa file system on top of
+  `zfs_lookup()`/`dnode_read()`, with `ls` for small (microzap) directories;
+* [src/devopen.c](src/devopen.c) replaces the vendored one to route `zfs:`
+  paths, which is also why the vendored `devopen.c` leaves the build;
+* pools are probed on first use, and the pools found are listed
+  (`zfs:zroot (boots zroot/ROOT/default)`).
+
+The reader needs a 16MiB dnode cache, more than efiboot's 8MiB libsa heap, so
+everything it allocates comes from the firmware's pool allocator instead
+([src/zfs/efizfs_compat.h](src/zfs/efizfs_compat.h), which is also where
+FreeBSD's `malloc`/`free`/`bcmp`/... are mapped onto libsa). The vendored
+code's other environment needs — `<stdbool.h>`, `<errno.h>`,
+`<machine/_inttypes.h>`, the ASSERT macros, zlib's path — are shims in
+`src/zfs/compat/`, on the include path for the ZFS objects only.
+
+For FreeBSD, booting a kernel off ZFS also sets `vfs.root.mountfrom` to the
+dataset it came from.
+
+Not supported: writing, `checksum=skein`, `checksum=blake3` and
+`compression=zstd` (those pools are refused rather than misread — skein and
+blake3 would have meant vendoring two more crypto implementations, zstd a
+dozen more files), fat-ZAP directory listings, and boot environments.
+
+### Verified
+
+Against FreeBSD 15.1-RELEASE's own ZFS VM image
+(`FreeBSD-15.1-RELEASE-amd64-zfs.qcow2`, a GPT disk with a real `zroot` pool,
+lz4 compressed, `bootfs=zroot/ROOT/default`), attached to QEMU alongside the
+ESP:
+
+```
+zfs:zroot (boots zroot/ROOT/default)
+Loading zfs:zroot/ROOT/default:/boot/kernel/kernel at 0xffffffff80200000 (phys 0x77200000)
+boot: root on zfs:zroot/ROOT/default (the kernel needs zfs.ko to mount it)
+Starting FreeBSD at 0xffffffff80389000 (modulep 0x2553000, kernend 0x2555000)
+---<<BOOT>>---
+FreeBSD 15.1-RELEASE releng/15.1-n283562-96841ea08dcf GENERIC amd64
+...
+mountroot>
+```
+
+i.e. the 29MB kernel was found and read out of the pool — label and
+uberblock, MOS, the DSL to resolve `zroot/ROOT/default`, then the file's
+dnode and its lz4 compressed blocks — and booted. Both the explicit dataset
+and the bootfs forms work; a disk with no pool on it is reported as
+`Device not configured` rather than crashing the probe.
+
+It stops at `mountroot>` because GENERIC has ZFS as a module and this loader
+cannot preload `.ko` files yet: that is the remaining piece for an unattended
+FreeBSD-on-ZFS boot, and it is a separate feature (ELF object loading plus
+the module metadata) rather than anything missing from the reader.
+
 ## gnu-efi
 
 Vendored from [ncroxon/gnu-efi] at tag **4.0.4** (commit `37cd8f0`), not from
@@ -455,7 +534,9 @@ add the files to the list in the script.
 
 ## Known limits
 
-* FreeBSD support is amd64 and kernel-only; see that section for the list.
+* FreeBSD support is amd64 and kernel-only (no `.ko` preloading), so a
+  FreeBSD ZFS root reaches `mountroot>` but cannot mount itself; see those
+  sections for the details.
 * x86 only. The `bootaa64`, `bootarm` and `bootriscv64` sources are vendored,
   but there is no `mk/<target>.mk` for them and the aarch64/arm/riscv headers
   are not vendored — adding an arch means extending

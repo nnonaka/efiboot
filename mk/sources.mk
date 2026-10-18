@@ -20,12 +20,12 @@ PROP	= common/lib/libprop
 UTIL	= common/lib/libutil
 FDT	= sys/external/bsd/libfdt/dist
 
-# The bootloader itself (Makefile.efiboot: SOURCES).
+# The bootloader itself (Makefile.efiboot: SOURCES).  devopen.c is not here:
+# it is picked by EFIBOOT_ZFS, which needs its own.
 EFIBOOT_SRCS = \
 	$(EFI)/boot.c \
 	$(EFI)/bootmenu.c \
 	$(EFI)/console.c \
-	$(EFI)/devopen.c \
 	$(EFI)/exec.c \
 	$(EFI)/lsext.c \
 	$(EFI)/module.c \
@@ -49,6 +49,15 @@ EFIBOOT_SRCS = \
 EFIBOOT_SRCS.net_uefi	= src/conf.c src/efinet_pxe.c
 EFIBOOT_SRCS.net_libsa	= $(EFI)/conf.c $(EFI)/dev_net.c $(EFI)/efinet.c \
 			  $(EFI)/efipxe.c
+
+# ZFS (EFIBOOT_ZFS).  The reader is FreeBSD's, vendored under freebsd/;
+# src/zfs/efizfs.c includes zfsimpl.c (and through it zfssubr.c and the
+# checksum/compression code) and adds the efiboot glue.
+FBSD	= freebsd
+EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
+			  $(FBSD)/stand/libsa/zfs/nvlist.c \
+			  $(FBSD)/stand/libsa/zfs/list.c \
+			  $(FBSD)/lz4/lz4.c
 
 # FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).
 EFIBOOT_SRCS.freebsd	= src/exec_freebsd.c src/exec_fbsd_hook.c \

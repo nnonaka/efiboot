@@ -24,6 +24,7 @@
 #		EFIBOOT_NET=uefi|libsa		firmware DHCP/TFTP, or libsa's
 #						own IP stack over SNP
 #		EFIBOOT_FREEBSD=yes|no		boot FreeBSD/amd64 kernels too
+#		EFIBOOT_ZFS=yes|no		read ZFS pools (zfs:pool/ds:/path)
 #		EFIBOOT_TIMEOUT=5		boot menu timeout
 #		EFIBOOT_DEBUG=yes|no		-DEFIBOOT_DEBUG
 #		WERROR=yes|no			treat warnings as errors
@@ -93,6 +94,16 @@ OPT_CPPFLAGS	+= -DEFIBOOT_MINIX
 endif
 ifeq ($(EFIBOOT_DEBUG),yes)
 OPT_CPPFLAGS	+= -DEFIBOOT_DEBUG
+endif
+
+#	ZFS.  src/devopen.c replaces the vendored one so that "zfs:..." paths
+#	reach the reader; the vendored copy is left out of the build.
+ifeq ($(EFIBOOT_ZFS),yes)
+PROG_SRCS	+= $(EFIBOOT_SRCS.zfs)
+ZFS_OBJS	 = $(call toobj,$(EFIBOOT_SRCS.zfs))
+OPT_CPPFLAGS	+= -DEFIBOOT_ZFS -Isrc
+else
+PROG_SRCS	+= $(EFI)/devopen.c
 endif
 
 #	Booting a FreeBSD/amd64 kernel.  src/exec_fbsd_hook.c provides
@@ -227,6 +238,21 @@ $(O)/$(GNUEFI)/lib/hw.o:	XCFLAGS = -Wno-missing-prototypes -Wno-shadow
 $(O)/$(GNUEFI)/lib/smbios.o:	XCFLAGS = -Wno-missing-prototypes \
 				  -Wno-int-to-pointer-cast
 $(O)/$(UTIL)/snprintb.o:	XCFLAGS = -Wno-format-nonliteral
+ifeq ($(EFIBOOT_ZFS),yes)
+#	The vendored ZFS reader wants FreeBSD's include layout and a few libc
+#	headers; src/zfs/compat/ has the shims, and none of it is visible to
+#	the rest of the tree.
+ZFS_CPPFLAGS	= -Isrc/zfs -Isrc/zfs/compat -I$(FBSD)/include \
+		  -I$(FBSD)/stand/libsa/zfs -I$(FBSD)/sys/cddl/boot/zfs \
+		  -I$(FBSD)/lz4 -include src/zfs/efizfs_compat.h
+$(ZFS_OBJS):	XCPPFLAGS = $(ZFS_CPPFLAGS)
+#	Upstream does not build this with our warning set; do not make its
+#	warnings fatal (WERROR=yes applies to our own code).
+$(ZFS_OBJS):	XCFLAGS = -Wno-missing-prototypes -Wno-unused-function \
+			  -Wno-sign-compare -Wno-unused-but-set-variable \
+			  -Wno-maybe-uninitialized -Wno-error
+endif
+
 ifeq ($(EFIBOOT_FREEBSD),yes)
 #	src/exec_fbsd_hook.c is the exec_netbsd() the rest of efiboot calls;
 #	rename the vendored one it falls back to.
@@ -278,7 +304,7 @@ $(O)/vers.o: $(O)/vers.c | $(KLINKS)/.stamp
 $(O)/%.o: %.c | $(KLINKS)/.stamp
 	@echo "  CC      $<"
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$(CC) $(CPPFLAGS) $(XCPPFLAGS) $(CFLAGS) $(XCFLAGS) \
+	$(Q)$(CC) $(XCPPFLAGS) $(CPPFLAGS) $(CFLAGS) $(XCFLAGS) \
 	    -MD -MP -c -o $@ $<
 
 $(O)/%.o: %.S | $(KLINKS)/.stamp
@@ -391,6 +417,10 @@ sync:
 update-gnu-efi:
 	$(TOPDIR)/tools/update-gnu-efi.sh $(GNU_EFI_REF)
 
+#	The ZFS reader comes from a FreeBSD source tree.
+update-freebsd-zfs:
+	$(TOPDIR)/tools/update-freebsd-zfs.sh $(FREEBSD_SRC)
+
 TARGETS = $(patsubst mk/%.mk,%,$(filter-out mk/sources.mk,$(wildcard mk/*.mk)))
 
 help:
@@ -401,13 +431,15 @@ help:
 	    "EFIBOOT_MULTIBOOT2=$(EFIBOOT_MULTIBOOT2)" \
 	    "EFIBOOT_FDT=$(EFIBOOT_FDT) EFIBOOT_MINIX=$(EFIBOOT_MINIX)" \
 	    "EFIBOOT_NET=$(EFIBOOT_NET)" \
-	    "EFIBOOT_FREEBSD=$(EFIBOOT_FREEBSD)"
+	    "EFIBOOT_FREEBSD=$(EFIBOOT_FREEBSD) EFIBOOT_ZFS=$(EFIBOOT_ZFS)"
 	@echo "gnu-efi:   $(shell sed -n 's/^version:[[:space:]]*/version /p' \
 	    $(TOPDIR)/sys/external/bsd/gnu-efi/VERSION 2>/dev/null)"
-	@echo "rules:     all esp qemu clean cleandir sync update-gnu-efi help"
+	@echo "rules:     all esp qemu clean cleandir sync update-gnu-efi" \
+	    "update-freebsd-zfs help"
 	@echo "objects:   $(words $(ALL_OBJS)) in $(O)"
 
-.PHONY: all clean cleandir distclean esp qemu sync update-gnu-efi help
+.PHONY: all clean cleandir distclean esp qemu sync update-gnu-efi \
+	update-freebsd-zfs help
 .SUFFIXES:
 .SECONDARY:
 
