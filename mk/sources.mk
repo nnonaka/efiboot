@@ -59,6 +59,10 @@ EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
 			  $(FBSD)/stand/libsa/zfs/list.c \
 			  $(FBSD)/lz4/lz4.c
 
+# Where boot.cfg is looked for: src/bootcfg.c provides parsebootconf(), and
+# the vendored bootmenu.c is built with its own renamed out of the way.
+EFIBOOT_SRCS.bootcfg	= src/bootcfg.c
+
 # The block layer: the vendored one plus FreeBSD slices and the MINIX GPT
 # type, which is why it replaces $(EFI)/efiblock.c.  See its head comment.
 EFIBOOT_SRCS.block	= src/efiblock.c

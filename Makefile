@@ -115,7 +115,11 @@ endif
 
 #	The block layer.  src/efiblock.c replaces the vendored one, to reach
 #	FreeBSD slices and MINIX partitions.
-PROG_SRCS	+= $(EFIBOOT_SRCS.block) $(EFIBOOT_SRCS.ext2)
+PROG_SRCS	+= $(EFIBOOT_SRCS.block)
+
+#	boot.cfg lookup.  src/bootcfg.c is the parsebootconf() that boot.c
+#	calls; rename the vendored one it hands off to.
+PROG_SRCS	+= $(EFIBOOT_SRCS.bootcfg) $(EFIBOOT_SRCS.ext2)
 
 #	Booting other systems.  src/exec_hook.c provides exec_netbsd() and
 #	dispatches on what the file turns out to be, so the vendored exec.c is
@@ -268,6 +272,10 @@ ifneq ($(EFIBOOT_FREEBSD)$(EFIBOOT_LINUX),nono)
 #	rename the vendored one it falls back to.
 $(call toobj,$(EFI)/exec.c):	XCPPFLAGS = -Dexec_netbsd=exec_netbsd_efiboot
 endif
+
+#	Likewise src/bootcfg.c is the parsebootconf() boot.c calls.
+$(call toobj,$(EFI)/bootmenu.c):	XCPPFLAGS = \
+	-Dparsebootconf=parsebootconf_efiboot
 #	From libkern/Makefile.compiler-rt.
 $(O)/$(CRT)/int_util.o:		XCPPFLAGS = -DKERNEL_USE
 $(O)/$(CRT)/udivmoddi4.o:	XCFLAGS += -fnon-call-exceptions

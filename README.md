@@ -104,6 +104,33 @@ MINIX's multiboot2 kernels have their own command, as upstream has it.
 same ones `sys/stand/efiboot/bootx64/Makefile` uses in the netminix build:
 ACPI + multiboot2, no FDT.
 
+## Where boot.cfg comes from
+
+Upstream works out one path and parses that: the root of the file system this
+`.efi` was loaded from (`fs0:boot.cfg`), or `<default device>:boot.cfg` when
+the firmware will not say which file system that was — a CD, a PXE boot, or
+firmware that answers nothing useful. [src/bootcfg.c](src/bootcfg.c) keeps
+that and looks in two more places, taking the first file that opens:
+
+| | where | why |
+| --- | --- | --- |
+| 1 | next to the loader, e.g. `fs0:\EFI\BOOT\boot.cfg` | where an ESP carrying several loaders wants its configuration |
+| 2 | the root of that file system, `fs0:boot.cfg` | what upstream looks at |
+| 3 | `<default device>:boot.cfg` | the device the kernel is expected on — the first FFS, ISO9660 or RAID partition of the disk this `.efi` came from, which is where an ordinary installation keeps it, next to the kernel |
+
+(1) is skipped when upstream's own fallback was taken, so a CD or PXE boot
+behaves exactly as before — the `fs<N>:` mapping is the one thing (1) relies
+on and the one thing that is unreliable there. Only one file is ever parsed;
+a second would bring a second set of menu entries and its own timeout. When
+the file came from somewhere other than upstream's path, the loader says so:
+
+```
+boot: config hd0a:boot.cfg
+```
+
+`version` still prints upstream's computed path as `Config path`, which is
+the candidate, not necessarily the file that was read.
+
 ## Layout
 
 ```
@@ -119,6 +146,7 @@ src/                     local sources that replace vendored ones
                           EFIBOOT_FREEBSD: exec_freebsd.c, ...;
                           EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
                           either: exec_hook.c, which picks the loader)
+src/bootcfg.c            where boot.cfg is looked for (see above)
 src/include/             headers that shadow vendored ones (lib/libsa/net.h)
 doc/                     what each bootable system needs (support-*.md)
 tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff

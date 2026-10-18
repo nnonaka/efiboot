@@ -29,9 +29,13 @@ selected), `MODULELIST` (what `load` asked for), `USERCONFCOMMANDS` (what
 | `net0:` | TFTP, through the firmware's `EFI_PXE_BASE_CODE` (see the networking section of [README.md](../README.md)) |
 | `zfs:` | a ZFS pool (see [support-freebsd.md](support-freebsd.md)) |
 
-`boot.cfg` on any of those is read by libsa's `bootcfg.c` exactly as upstream
-reads it — `menu=`, `default=`, `timeout=`, `banner=`, `userconf=` — and the
-countdown and menu come from `bootmenu.c`. The commands are the vendored
+`boot.cfg` on any of those is parsed by libsa's `bootcfg.c` exactly as
+upstream parses it — `menu=`, `default=`, `timeout=`, `banner=`, `userconf=`
+— and the countdown and menu come from `bootmenu.c`. Where it is *looked for*
+differs: next to the loader first, then the root of the loader's file system
+(upstream's only candidate), then the device the kernel is expected on, which
+is where an installation keeps it. See
+[Where boot.cfg comes from](../README.md#where-bootcfg-comes-from). The commands are the vendored
 `boot.c` table: `boot`, `consdev`, `dev`, `devpath`, `efivar`, `fs`/`initrd`,
 `gop`, `load`/`load_mods`/`unload`/`modules`, `ls`, `mem`, `memmap`, `menu`,
 `quit`, `reboot`/`reset`, `rndseed`, `root`, `setup`, `userconf`, `version`,
