@@ -40,10 +40,46 @@ countdown and menu come from `bootmenu.c`. The commands are the vendored
 
 ## Verified
 
-What was exercised here is the loader, not a NetBSD release: the kernel used
+NetBSD 10.1_STABLE boots to a login prompt, from the live image that
+`distrib/amd64/liveimage` builds (`NetBSD-10.1_STABLE-amd64-live.img`: an MBR
+disk, type `0xa9`, with a NetBSD disklabel and an FFS root). Nothing had to
+change for it — this is the path the loader was written for — and it is the
+one test that exercises the `BTINFO_*` handover against a kernel that reads
+it:
+
+```
+> dev
+hd0 (504 MB): PciRoot(0)/Pci(0x3,0x0)
+hd1 (1907 MB): PciRoot(0)/Pci(0x1F,0x2)/Sata(0x0,0xFFFF,0x0)
+  hd1a (1906 MB): 4.2BSD
+> consdev com0
+kernel console: com0, addr 0x3f8, speed 9600
+> boot hd1a:/netbsd
+[   1.0000000] NetBSD 10.1_STABLE (GENERIC) #0
+[   1.0000000] total memory = 2041 MB
+[   1.0000040] efi: systbl at pa 7f5ec018
+[   2.6793160] boot device: wd0
+[   2.6793160] root on wd0a dumps on wd0b
+[   2.6793160] root file system type: ffs
+Starting root file system check:
+/dev/rwd0a: file system is clean; not checking
+...
+NetBSD/amd64 (netbsd) (constty)
+login:
+```
+
+Three of those lines are the handover being read back: `efi: systbl at pa
+7f5ec018` is `BTINFO_EFI`, `boot device: wd0` / `root on wd0a` is
+`BTINFO_BOOTDISK`/`BOOTWEDGE` naming the MBR partition and disklabel
+partition the kernel was loaded from, and the whole log arriving on COM1 is
+`BTINFO_CONSOLE` from `consdev com0` (the prompt says `constty`). The image
+is attached as the only ATA disk, with the loader's own ESP on `virtio-blk`,
+which is why the kernel calls them `wd0` and `ld0`.
+
+The other tests here exercise the loader rather than a release: the kernel
 in every ESP and TFTP test in this tree is a 324 KB MINIX kernel from the
-netminix tree, loaded through this path (`loadfile()`, ELF entry `0x400000`,
-whose first instruction is a `hlt`), which is why the tests look for
+netminix tree, loaded through this same path (`loadfile()`, ELF entry
+`0x400000`, whose first instruction is a `hlt`), which is why they look for
 `EIP=0x00400001`:
 
 | test | result |
@@ -54,19 +90,19 @@ whose first instruction is a `hlt`), which is why the tests look for
 | bootia32, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
 | bootia32, network | this distro's `OVMF32_CODE_4M.fd` has no network stack at all, so `net0:` fails there whatever the loader does |
 
-So the handoff, the ESP, block and TFTP paths, `boot.cfg` and the menu are
-covered; a full NetBSD kernel to multi-user is not, and neither are the
-`BTINFO_*` items a running kernel would consume (the FreeBSD side has
-[tests/fbsdstub/](../tests/fbsdstub) for exactly that kind of check, and
-there is no NetBSD equivalent here). The same file system and partition code
-does carry a real system to userland on the MINIX side, through the
-`multiboot2` command — see [support-minix.md](support-minix.md).
+So the ESP, block and TFTP paths, `boot.cfg` and the menu are covered by
+those, and the release boot above covers the rest: a real kernel, its FFS
+root off an MBR disklabel partition, and the `BTINFO_*` items a running
+kernel consumes. MINIX reaches userland through the same file system and
+partition code by the `multiboot2` command — see
+[support-minix.md](support-minix.md).
 
 ## Known limits
 
-* No NetBSD kernel was booted to userland in this tree, so `BTINFO_*` is
-  taken on trust from upstream — it is the one part of the native path that
-  this packaging never re-verified.
 * `consdev` sets the kernel's console; the loader itself stays on the EFI
   console, so a serial loader console needs the firmware's own console
   redirection.
+* What the release boot covers is one machine's worth of `BTINFO_*`: a UEFI
+  QEMU guest with an ATA disk. `BTINFO_MODULELIST` (the `load` command),
+  `BTINFO_USERCONFCOMMANDS` (`userconf`) and `BTINFO_ROOTDEVICE` (`root`)
+  were not used by it, so those remain as upstream left them.

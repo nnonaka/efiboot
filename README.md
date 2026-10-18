@@ -70,7 +70,7 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 
 | system | knobs | what it boots | details |
 | --- | --- | --- | --- |
-| NetBSD | always built | ELF kernels through libsa's `loadfile()` — the path this bootloader is | [doc/support-netbsd.md](doc/support-netbsd.md) |
+| NetBSD | always built | ELF kernels through libsa's `loadfile()` — the path this bootloader is; 10.1 boots to a login prompt | [doc/support-netbsd.md](doc/support-netbsd.md) |
 | MINIX | `EFIBOOT_MULTIBOOT2`, `EFIBOOT_MINIX` | multiboot2 kernels (what the x86 ones are) off MFS partitions, and the devicetree `minix` path | [doc/support-minix.md](doc/support-minix.md) |
 | FreeBSD | `EFIBOOT_FREEBSD`, `EFIBOOT_ZFS` | amd64 kernels, 12 and newer, with modules, UFS slices and ZFS pools | [doc/support-freebsd.md](doc/support-freebsd.md) |
 | Linux | `EFIBOOT_LINUX` | x86-64 `bzImage` with an initrd, from the ESP or an ext2/ext4 `/boot` | [doc/support-linux.md](doc/support-linux.md) |
@@ -309,11 +309,12 @@ netminix build has. Under OVMF in QEMU:
 | bootx64, `boot net0:netbsd` over firmware TFTP | kernel handoff, `EIP=0x00400001` |
 | bootia32, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
 | bootia32, network | this distro's `OVMF32_CODE_4M.fd` has no network stack at all, so `net0:` fails there whatever the loader does |
+| bootx64, NetBSD 10.1_STABLE from its live image | FFS root off an MBR disklabel partition, to `login:` |
 | bootx64, MINIX 3.4.0 from its live image | `multiboot2` with 12 modules off an MFS partition, to `login:` |
 | bootx64, FreeBSD 12.1 and 15.1, the stub in all three variants, ZFS, Linux | see the per-system documents |
 
-The per-system boots — MINIX 3.4.0 to a login prompt, the three `fbsdstub`
-variants, FreeBSD 12.1 off its own `0xa5` slice, 15.1 to multi-user off ZFS,
+The per-system boots — NetBSD 10.1 and MINIX 3.4.0 to a login prompt, the
+three `fbsdstub` variants, FreeBSD 12.1 off its own `0xa5` slice, 15.1 to multi-user off ZFS,
 and Linux to an initramfs shell —
 are described in [doc/](doc), and are re-run together after any change to the
 shared handoff code.
