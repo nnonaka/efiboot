@@ -28,10 +28,10 @@
  */
 
 /*
- * LOCAL COPY of sys/stand/efiboot/efiblock.c, built instead of it when
- * EFIBOOT_FREEBSD=yes, because partition discovery and the device list are
- * static here and a FreeBSD disk needs one more case.  Everything else is
- * verbatim; after "make sync", diff the two files and re-apply:
+ * LOCAL COPY of sys/stand/efiboot/efiblock.c, built instead of it, because
+ * partition discovery and the device list are static here and FreeBSD and
+ * MINIX disks need a case each.  Everything else is verbatim; after
+ * "make sync", diff the two files and re-apply:
  *
  *	diff -u sys/stand/efiboot/efiblock.c src/efiblock.c
  *
@@ -47,6 +47,10 @@
  *	freebsd-ufs GPT partitions, which is what a disk partitioned by
  *	gpart(8) has, are recognised too.  (freebsd-zfs needs nothing here:
  *	src/zfs/efizfs.c probes every block device itself.)
+ *
+ *	The MINIX MFS GPT type is recognised, which is what the partitions of
+ *	a MINIX live image are; without it they are skipped and the kernel on
+ *	them cannot be reached.  Marked "MINIX" below.
  */
 
 #define FSTYPENAMES
@@ -440,6 +444,8 @@ static const struct {
 	/* FreeBSD slice: and the GPT equivalents, as gpart(8) writes them */
 	{ GPT_ENT_TYPE_FREEBSD_UFS,		FS_BSDFFS },
 	{ GPT_ENT_TYPE_FREEBSD,			FS_BSDFFS },	/* a whole slice */
+	/* MINIX: what distrib/.../liveimage writes */
+	{ GPT_ENT_TYPE_MINIX_MFS,		FS_MINIXFS3 },
 };
 
 static int

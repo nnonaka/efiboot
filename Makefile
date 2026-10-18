@@ -113,18 +113,19 @@ else
 PROG_SRCS	+= $(EFI)/devopen.c
 endif
 
+#	The block layer.  src/efiblock.c replaces the vendored one, to reach
+#	FreeBSD slices and MINIX partitions.
+PROG_SRCS	+= $(EFIBOOT_SRCS.block)
+
 #	Booting other systems.  src/exec_hook.c provides exec_netbsd() and
 #	dispatches on what the file turns out to be, so the vendored exec.c is
-#	renamed out of the way rather than edited.  src/efiblock.c likewise
-#	replaces the vendored block layer, to reach FreeBSD slices.
+#	renamed out of the way rather than edited.
 ifeq ($(EFIBOOT_FREEBSD),yes)
 ifneq ($(TARGET),bootx64)
 $(error EFIBOOT_FREEBSD=yes needs TARGET=bootx64 (amd64 kernels only))
 endif
 PROG_SRCS	+= $(EFIBOOT_SRCS.freebsd)
 OPT_CPPFLAGS	+= -DEFIBOOT_FREEBSD
-else
-PROG_SRCS	+= $(EFI)/efiblock.c
 endif
 
 ifeq ($(EFIBOOT_LINUX),yes)

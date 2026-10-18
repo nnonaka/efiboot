@@ -57,11 +57,13 @@ EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
 			  $(FBSD)/stand/libsa/zfs/list.c \
 			  $(FBSD)/lz4/lz4.c
 
-# FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).  src/efiblock.c is the
-# vendored block layer plus FreeBSD slices; see its head comment.
+# The block layer: the vendored one plus FreeBSD slices and the MINIX GPT
+# type, which is why it replaces $(EFI)/efiblock.c.  See its head comment.
+EFIBOOT_SRCS.block	= src/efiblock.c
+
+# FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).
 EFIBOOT_SRCS.freebsd	= src/exec_freebsd.c src/fbsd_module.c \
-			  src/fbsd_conf.c src/freebsd_tramp.S \
-			  src/efiblock.c
+			  src/fbsd_conf.c src/freebsd_tramp.S
 
 # Linux/x86-64 boot support (EFIBOOT_LINUX).
 EFIBOOT_SRCS.linux	= src/exec_linux.c src/linux_tramp.S

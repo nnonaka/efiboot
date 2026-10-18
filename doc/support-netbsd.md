@@ -25,7 +25,7 @@ selected), `MODULELIST` (what `load` asked for), `USERCONFCOMMANDS` (what
 | prefix | what it is |
 | --- | --- |
 | `fs0:`, `fs1:`, ... | the firmware's own file systems, i.e. the ESP |
-| `hd0a:`, `hd1a:`, ... | block devices this loader partitions itself: GPT, MBR with a NetBSD disklabel, MBR with a FreeBSD slice, CD9660 |
+| `hd0a:`, `hd1a:`, ... | block devices this loader partitions itself: GPT (including FreeBSD UFS and MINIX MFS types), MBR with a NetBSD disklabel, MBR with a FreeBSD slice, CD9660 |
 | `net0:` | TFTP, through the firmware's `EFI_PXE_BASE_CODE` (see the networking section of [README.md](../README.md)) |
 | `zfs:` | a ZFS pool (see [support-freebsd.md](support-freebsd.md)) |
 
@@ -58,7 +58,9 @@ So the handoff, the ESP, block and TFTP paths, `boot.cfg` and the menu are
 covered; a full NetBSD kernel to multi-user is not, and neither are the
 `BTINFO_*` items a running kernel would consume (the FreeBSD side has
 [tests/fbsdstub/](../tests/fbsdstub) for exactly that kind of check, and
-there is no NetBSD equivalent here).
+there is no NetBSD equivalent here). The same file system and partition code
+does carry a real system to userland on the MINIX side, through the
+`multiboot2` command — see [support-minix.md](support-minix.md).
 
 ## Known limits
 

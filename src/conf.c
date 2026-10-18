@@ -38,6 +38,7 @@
 #include <lib/libsa/ufs.h>
 #include <lib/libsa/dosfs.h>
 #include <lib/libsa/cd9660.h>
+#include <lib/libsa/minixfs3.h>
 
 #include "efinet_pxe.h"
 #ifdef EFIBOOT_ZFS
@@ -60,6 +61,13 @@ struct fs_ops file_system[] = {
 	FS_OPS(ffsv2),
 	FS_OPS(dosfs),
 	FS_OPS(cd9660),
+	/*
+	 * libsa builds minixfs3.c either way (lib/libsa/Makefile has it
+	 * unconditionally), but upstream's conf.c never puts it in this table,
+	 * so a MINIX file system could not be opened.  A MINIX kernel and its
+	 * modules live on one -- see doc/support-minix.md.
+	 */
+	FS_OPS(minixfs3),
 };
 int nfsys = __arraycount(file_system);
 
