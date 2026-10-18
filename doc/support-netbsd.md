@@ -40,8 +40,8 @@ is where an installation keeps it. See
 `gop`, `load`/`load_mods`/`unload`/`modules`, `ls`, `mem`, `memmap`, `menu`,
 `quit`, `reboot`/`reset`, `rndseed`, `root`, `setup`, `userconf`, `version`,
 `help`, plus `minix` and `multiboot2` when those are built
-([support-minix.md](support-minix.md)), and `lspart`, which this packaging
-adds.
+([support-minix.md](support-minix.md)), and `lspart` and `ps-menu`, which
+this packaging adds.
 
 ## lspart
 
@@ -91,7 +91,52 @@ loaders, not a system to boot, and the one this loader came from is reached
 as `fs0:` anyway. A partition whose file system none of the readers
 understands still appears, with `-` for its ostype.
 
-The command lives in [src/lspart.c](../src/lspart.c). `boot.c`'s command
+## ps-menu
+
+The same list, numbered, as something to choose from:
+
+```
+> ps-menu
+ 1. hd1d   "FreeBSD11"      FreeBSD
+ 2. hd1e   "FreeBSD12"      FreeBSD
+ 3. hd1f   "FreeBSD13"      FreeBSD
+choose 1-3, RETURN for 1, anything else for the prompt: 10 seconds. 9 seconds. ...
+ps-menu: boot hd1e:/boot/kernel/kernel
+```
+
+A digit takes that entry, RETURN or the timeout takes the first, and any
+other key leaves the menu for the prompt. The timeout is 10 seconds, or
+`ps-menu <seconds>`. Entries whose ostype is `-` are left out — a menu entry
+has to know what to boot — and so is OpenBSD, which `lspart` recognises but
+this loader cannot boot. With exactly one entry there is nothing to choose,
+so no list is printed and it is booted straight away:
+
+```
+> ps-menu
+ps-menu: hd1a (NetBSD)
+ps-menu: boot hd1a:/netbsd
+```
+
+What each entry boots:
+
+| ostype | what runs |
+| --- | --- |
+| NetBSD | `/netbsd`, or `/onetbsd` |
+| FreeBSD | `/boot/kernel/kernel`, which brings its own `/boot/loader.conf` and modules with it |
+| MINIX | `/boot/minix_default/kernel` through `multiboot2`, with the modules beside it loaded first |
+| Linux | the newest `/boot/vmlinuz*` (or `/vmlinuz`), with a matching initrd beside it if there is one |
+
+Names with a `*` are resolved with `dir_foreach()`, the sorted,
+`fnmatch`-filtered directory scan `load_mods` uses, so a versioned kernel is
+found and the newest is taken.
+
+What it cannot know is the arguments a particular installation wants: Linux
+normally needs a `root=` and MINIX a `rootdevname=`, which only that system's
+own configuration has. ps-menu is for getting going; `boot` with arguments is
+for when it needs them.
+
+The commands live in [src/lspart.c](../src/lspart.c) and
+[src/psmenu.c](../src/psmenu.c). `boot.c`'s command
 table is a vendored array that cannot be extended from outside, and
 `docommand()` calls it from the same file as the prompt, so
 [src/prompt.c](../src/prompt.c) is a copy of the vendored prompt with a

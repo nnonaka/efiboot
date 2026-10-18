@@ -65,7 +65,7 @@ EFIBOOT_SRCS.bootcfg	= src/bootcfg.c
 # The command prompt, plus the commands this packaging adds to it: src/
 # prompt.c is the vendored one with a second command table, see its head
 # comment.
-EFIBOOT_SRCS.commands	= src/prompt.c src/lspart.c
+EFIBOOT_SRCS.commands	= src/prompt.c src/lspart.c src/psmenu.c
 
 # The block layer: the vendored one plus FreeBSD slices and the MINIX GPT
 # type, which is why it replaces $(EFI)/efiblock.c.  See its head comment.

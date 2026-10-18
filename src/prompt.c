@@ -145,6 +145,7 @@ out:
 /* LOCAL: commands this packaging adds, which boot.c's table cannot hold */
 static const struct boot_command local_commands[] = {
 	{ "lspart",	command_lspart,		"lspart" },
+	{ "ps-menu",	command_psmenu,		"ps-menu [timeout]" },
 	{ NULL,		NULL,			NULL },
 };
 

@@ -906,12 +906,15 @@ exec_freebsd(const char *fname, const char *args)
 	/*
 	 * A kernel that does not export "kernphys" has to run at KERNLOAD, so
 	 * the page tables become an identity map for it and the trampoline
-	 * moves the staging area down there at the very end.
+	 * moves the staging area down there at the very end.  That is a
+	 * property of the kernel, not of its version number: a 13.0-CURRENT
+	 * from before the relocatable work landed in 2020 lands here too, and
+	 * the message says so rather than calling it "pre-13".
 	 */
 	k.legacy = !fbsd_kernphys_exported(&k);
 	if (k.legacy) {
 		k.kernphys = FBSD_KERNLOAD;
-		printf("boot: pre-13 kernel, staged here and moved to "
+		printf("boot: kernel is not relocatable, moving it to "
 		    "physical 0x%llx at handoff\n",
 		    (unsigned long long)FBSD_KERNLOAD);
 	}

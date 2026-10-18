@@ -17,6 +17,15 @@ typedef void (*efi_block_part_fn)(struct efi_block_dev *,
 	    struct efi_block_part *, void *);
 
 void	efi_block_foreach_part(efi_block_part_fn, void *);	/* efiblock.c */
-void	command_lspart(char *);					/* lspart.c */
+
+/* src/lspart.c */
+void		command_lspart(char *);
+bool		part_is_esp(struct efi_block_part *);
+void		part_label(struct efi_block_part *, char *, size_t);
+const char	*part_ostype(const char *);
+bool		part_glob(const char *, const char *, char *, size_t);
+
+/* src/psmenu.c */
+void		command_psmenu(char *);
 
 #endif /* !_EFIBOOT_LSPART_H */

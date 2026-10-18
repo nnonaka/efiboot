@@ -45,7 +45,10 @@ Which physical address the kernel runs at depends on its age, the way
 
 * **FreeBSD 13 and newer** export a `kernphys` symbol, meaning the kernel can
   run wherever it was put. It is loaded at an address the firmware was willing
-  to give out, and the top 2GB mapping points there.
+  to give out, and the top 2GB mapping points there. It is the symbol that
+  decides, not the version: a 13.0-CURRENT from before that work landed in
+  2020 takes the other path, which is why the message says "not relocatable"
+  rather than naming a release.
 * **FreeBSD 12 and older** compute physical addresses as virtual minus
   `KERNBASE`, so the image has to be at physical 2MiB — an address the
   firmware will not hand out while boot services are up, since it is using it.
@@ -64,7 +67,7 @@ low (this OVMF build has ~1MB of ACPI NVS at 8MiB) that is exactly what
 boots. So the same thing is done, with the overwritten ranges named:
 
 ```
-boot: pre-13 kernel, staged here and moved to physical 0x200000 at handoff
+boot: kernel is not relocatable, moving it to physical 0x200000 at handoff
 boot: overwriting 32 KB of firmware memory at 0x800000 (EFI type 10), as loader.efi does
 boot: overwriting 960 KB of firmware memory at 0x810000 (EFI type 10), as loader.efi does
 ```
@@ -284,7 +287,7 @@ with this loader, kernel and userland:
 
 ```
 Loading fs0:kernel at 0xffffffff80200000 (phys 0x76a00000)
-boot: pre-13 kernel, staged here and moved to physical 0x200000 at handoff
+boot: kernel is not relocatable, moving it to physical 0x200000 at handoff
 boot: overwriting 32 KB of firmware memory at 0x800000 (EFI type 10), as loader.efi does
 boot: overwriting 4 KB of firmware memory at 0x80b000 (EFI type 10), as loader.efi does
 boot: overwriting 960 KB of firmware memory at 0x810000 (EFI type 10), as loader.efi does

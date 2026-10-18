@@ -37,14 +37,13 @@
  * What a file in the root says about the system installed there.  First
  * match wins.
  *
- * These are fixed names: there is no way to match "vmlinuz-*" here, since a
- * file system reader in libsa can list a directory to the console but cannot
- * hand the names back.  A Linux /boot holding only a versioned kernel and no
- * boot loader configuration therefore says "-", which is the honest answer:
- * nothing here knows what it is.
+ * A name whose last component has a glob in it is resolved with
+ * dir_foreach(), the same sorted, fnmatch-filtered directory scan that
+ * "load_mods" uses, so a /boot holding only vmlinuz-6.18.52-virt is found.
+ * The last match is taken, which with sorted names is the newest version.
  */
 static const struct {
-	const char	*path;
+	const char	*path;		/* the last component may be a glob */
 	const char	*ostype;
 } osprobe[] = {
 	{ "/netbsd",				"NetBSD" },
@@ -53,7 +52,7 @@ static const struct {
 	{ "/bsd",				"OpenBSD" },
 	{ "/boot/minix_default/kernel",		"MINIX" },
 	{ "/vmlinuz",				"Linux" },
-	{ "/boot/vmlinuz",			"Linux" },
+	{ "/boot/vmlinuz*",			"Linux" },
 	{ "/etc/os-release",			"Linux" },
 	{ "/boot/grub/grub.cfg",		"Linux" },
 	{ "/grub/grub.cfg",			"Linux" },
@@ -108,7 +107,7 @@ gpt_type(const struct gpt_ent *ent, char *buf, size_t buflen)
  * The GPT partition name, or the pack name out of a BSD disklabel.  Both are
  * fixed-size and need not be terminated.
  */
-static void
+void
 part_label(struct efi_block_part *bpart, char *buf, size_t buflen)
 {
 	CHAR16 name[__arraycount(((struct gpt_ent *)0)->ent_name) + 1];
@@ -154,34 +153,100 @@ part_label(struct efi_block_part *bpart, char *buf, size_t buflen)
 }
 
 /*
- * What is installed here, by looking for the file that says so.
+ * The last name in a directory matching a glob, which for sorted version
+ * suffixes is the newest.  dir_foreach() takes "<dev>:<dir>/<pattern>".
  */
-static const char *
-part_ostype(const char *devname)
+static char	glob_found[PATH_MAX];
+
+static void
+glob_cb(const char *name, const char *type)
+{
+	if (strcmp(type, "DIR") == 0)
+		return;
+	strlcpy(glob_found, name, sizeof(glob_found));
+}
+
+bool
+part_glob(const char *devname, const char *pattern, char *buf, size_t buflen)
 {
 	char path[PATH_MAX];
-	size_t n;
+	const char *sep;
+	size_t dirlen;
 	int fd;
 
-	for (n = 0; n < __arraycount(osprobe); n++) {
+	if (strpbrk(pattern, "*?[") == NULL) {
+		/* No glob in it: just see whether it is there. */
 		if ((size_t)snprintf(path, sizeof(path), "%s:%s", devname,
-		    osprobe[n].path) >= sizeof(path))
-			continue;
+		    pattern) >= sizeof(path))
+			return false;
 		fd = open(path, 0);
 		if (fd < 0)
-			continue;
+			return false;
 		(void)close(fd);
-		return osprobe[n].ostype;
+		if (buf != NULL)
+			strlcpy(buf, pattern, buflen);
+		return true;
 	}
 
-	return "-";
+	/*
+	 * dir_foreach() goes through ls(), which prints its own error when it
+	 * cannot open the directory -- and a partition this loader cannot
+	 * read is a normal thing to meet while probing.  Open the directory
+	 * here first, quietly, and only glob when it is there.
+	 */
+	sep = strrchr(pattern, '/');
+	dirlen = sep == NULL ? 0 : (size_t)(sep - pattern);
+	if ((size_t)snprintf(path, sizeof(path), "%s:%.*s", devname,
+	    (int)(dirlen == 0 ? 1 : dirlen), dirlen == 0 ? "/" : pattern) >=
+	    sizeof(path))
+		return false;
+	fd = open(path, 0);
+	if (fd < 0)
+		return false;
+	(void)close(fd);
+
+	if ((size_t)snprintf(path, sizeof(path), "%s:%s", devname, pattern) >=
+	    sizeof(path))
+		return false;
+
+	glob_found[0] = '\0';
+	dir_foreach(path, glob_cb);
+	if (glob_found[0] == '\0')
+		return false;
+
+	if (buf != NULL) {
+		sep = strrchr(pattern, '/');
+		dirlen = sep == NULL ? 0 : (size_t)(sep - pattern) + 1;
+		if (dirlen + strlen(glob_found) + 1 > buflen)
+			return false;
+		memcpy(buf, pattern, dirlen);
+		strlcpy(buf + dirlen, glob_found, buflen - dirlen);
+	}
+
+	return true;
+}
+
+/*
+ * What is installed here, by looking for the file that says so.  NULL when
+ * nothing here recognises it.
+ */
+const char *
+part_ostype(const char *devname)
+{
+	size_t n;
+
+	for (n = 0; n < __arraycount(osprobe); n++)
+		if (part_glob(devname, osprobe[n].path, NULL, 0))
+			return osprobe[n].ostype;
+
+	return NULL;
 }
 
 /*
  * An EFI system partition is where loaders live, not a system to boot, so it
  * is left out of the list.
  */
-static bool
+bool
 part_is_esp(struct efi_block_part *bpart)
 {
 	static const struct uuid efi = GPT_ENT_TYPE_EFI;
@@ -196,6 +261,7 @@ lspart_one(struct efi_block_dev *bdev, struct efi_block_part *bpart,
     void *arg)
 {
 	char devname[16], label[48], type[48];
+	const char *ostype;
 	int *nfound = arg;
 
 	if (part_is_esp(bpart))
@@ -222,8 +288,10 @@ lspart_one(struct efi_block_dev *bdev, struct efi_block_part *bpart,
 		break;
 	}
 
+	ostype = part_ostype(devname);
 	printf("%-6s %-16s %-15s %s\n", devname,
-	    label[0] != '\0' ? label : "-", type, part_ostype(devname));
+	    label[0] != '\0' ? label : "-", type,
+	    ostype != NULL ? ostype : "-");
 	(*nfound)++;
 }
 
