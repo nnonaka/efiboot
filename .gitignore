@@ -1,0 +1,10 @@
+build/
+*.o
+*.d
+*.a
+*.efi
+*.efi.so
+vers.c
+
+# session state from the Remember plugin, not part of the project
+.remember/

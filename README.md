@@ -1,0 +1,312 @@
+# efiboot — standalone build of the NetBSD/MINIX EFI bootloader
+
+This is `sys/stand/efiboot` from the netminix tree, packaged as a self contained
+application: a plain GNU `make` build with a host toolchain. No `build.sh`, no
+`nbmake`, no `TOOLDIR`, no `DESTDIR`, no `bsd.*.mk`.
+
+Everything the bootloader needs is vendored here — libsa, libkern, libz,
+libgnuefi, gnu-efi, libfdt, compiler-rt builtins and the headers they include —
+with the original NetBSD paths preserved (`sys/...`, `common/...`), which is
+what lets the vendored code keep using its own `#include` paths unmodified.
+
+Sources:
+
+* the bootloader and the NetBSD libraries come from
+  `/home/nao/work/netminix/src`, synced 2026-10-18 (efiboot revision 2.16),
+  byte-identical to netminix. Nothing under `sys/` or `common/` is edited;
+  re-sync with `make sync`.
+* **gnu-efi comes from upstream ([ncroxon/gnu-efi]) at 4.0.4**, not from
+  netminix (which still carries 3.0.14). Update it with
+  `make update-gnu-efi`; the pinned version is recorded in
+  [sys/external/bsd/gnu-efi/VERSION](sys/external/bsd/gnu-efi/VERSION) and the
+  two local changes live in [patches/gnu-efi/](patches/gnu-efi).
+
+[ncroxon/gnu-efi]: https://github.com/ncroxon/gnu-efi
+
+## Build
+
+```bash
+make
+```
+
+→ `build/bootx64/bootx64.efi` (amd64 UEFI).
+
+```bash
+make TARGET=bootia32
+```
+
+→ `build/bootia32/bootia32.efi` (i386 UEFI; built with `-m32`, so a multilib
+gcc is enough — on Debian/Ubuntu `gcc-multilib`).
+
+Requirements: gcc (or clang) and binutils for x86, GNU make. Optionally QEMU and
+OVMF for `make qemu`.
+
+## Run it
+
+```bash
+make qemu
+```
+
+Builds the target, lays it out as an ESP in `build/<target>/esp` and boots it
+under OVMF. QEMU serves the ESP straight out of that directory, so dropping a
+kernel into `build/<target>/esp` makes it visible to the bootloader as `hd0`.
+Quit QEMU with `C-a x`.
+
+To install onto a real EFI system partition:
+
+```bash
+make esp ESP=/mnt/esp        # writes $ESP/EFI/BOOT/BOOTX64.EFI
+```
+
+To exercise network boot, point QEMU's built-in TFTP server at a directory:
+
+```bash
+make qemu TFTPDIR=/path/to/tftproot
+```
+
+then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
+
+## Options
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `TARGET` | `bootx64` | `bootx64` or `bootia32` (see `mk/<target>.mk`) |
+| `O` | `build/$(TARGET)` | object/output directory |
+| `EFIBOOT_ACPI` | `yes` | ACPI boot support |
+| `EFIBOOT_MULTIBOOT2` | `yes` | multiboot2 kernels (`exec_multiboot2.c`) |
+| `EFIBOOT_FDT` | `no` | devicetree support (`efifdt.c`, `overlay.c`, libfdt) |
+| `EFIBOOT_NET` | `uefi` | `uefi`: DHCP and TFTP done by the firmware; `libsa`: upstream's own IP stack over SNP |
+| `EFIBOOT_MINIX` | `no` | MINIX kernels (`exec_minix.c`); requires `EFIBOOT_FDT=yes` |
+| `EFIBOOT_TIMEOUT` | `5` | boot menu countdown |
+| `EFIBOOT_DEBUG` | `no` | `-DEFIBOOT_DEBUG` |
+| `WERROR` | `no` | `-Werror` (the NetBSD build has it on; off here so a newer host compiler's new warnings don't break the build) |
+| `V` | — | `V=1` echoes command lines |
+| `CC`/`LD`/`AR`/`OBJCOPY`/`OBJDUMP`, `CROSS_COMPILE` | host tools | toolchain |
+| `GNU_EFI_REPO` | GitHub URL | where `make update-gnu-efi` fetches from |
+
+`make help` prints the current configuration. The defaults for `bootx64` are the
+same ones `sys/stand/efiboot/bootx64/Makefile` uses in the netminix build:
+ACPI + multiboot2, no FDT.
+
+## Layout
+
+```
+Makefile                 the build
+mk/sources.mk            source lists (mirrors Makefile.efiboot and the libsa/
+                         libkern/libz/libgnuefi object lists)
+mk/bootx64.mk            per target config (mirrors bootx64/Makefile)
+mk/bootia32.mk           per target config (mirrors bootia32/Makefile)
+src/                     local sources that replace vendored ones
+                         (EFIBOOT_NET=uefi: conf.c, efinet_pxe.c)
+tools/sync-from-netminix.sh   re-vendor from a netminix/NetBSD source tree
+tools/update-gnu-efi.sh  re-vendor gnu-efi from upstream + apply patches/
+patches/gnu-efi/         the two local changes to gnu-efi
+compat/                  the three sysroot headers gnu-efi expects
+                         (stdint.h, stddef.h, stdarg.h)
+sys/stand/efiboot/       the bootloader (all arches, including the upstream
+                         Makefiles, kept for reference — they are not used)
+sys/{lib,external,arch,sys,...}, common/   the vendored dependencies
+build/<target>/          objects, archives, vers.c, the .efi, the ESP
+```
+
+## How this differs from the in-tree NetBSD build
+
+The compiler and linker flags are copied from the real build (captured from a
+reference `nbmake` run), including the per-file warning and `-D` tweaks that
+`libkern/Makefile.compiler-rt` and the gnu-efi Makefiles apply. The link is the
+same: objects plus `libgnuefi.a libsa.a libz.a libkern.a libsa.a`, through
+`elf_<arch>_efi.lds`, then `objcopy` to a PE image, with the same
+undefined-symbol check. `vers.c` is still generated by
+`sys/conf/newvers_stand.sh`. The `machine`, `x86`, `amd64`, ... include links
+that `bsd.klinks.mk` would create live in `build/<target>/include`.
+
+Two deliberate differences:
+
+* `-D__NetBSD__` is added. The NetBSD cross compiler predefines it, and the
+  vendored sources use it to pick `<sys/stdint.h>` and `<sys/exec_elf.h>` over
+  the host's `<stdint.h>`/`<elf.h>`. With it, `-nostdinc` is enough: every
+  header comes from this tree, so no sysroot or host libc headers are involved.
+* `-Werror` is off by default (see `WERROR` above).
+
+Verified when this tree was packaged, with `EFIBOOT_NET=libsa` and gnu-efi
+3.0.14 — i.e. the exact upstream configuration: same 308 objects as the
+netminix build, same six PE sections and (to within gcc 12 vs 13 codegen) the
+same section sizes and the same 414 dynamic symbols, and both `bootx64.efi`
+and `bootia32.efi` booting under OVMF in QEMU to the `>` boot prompt. The
+object count and section list have since moved with the gnu-efi 4.0.4 update
+and the network backend; see those sections for what each one verified.
+
+## Networking: firmware instead of libsa (EFIBOOT_NET)
+
+By default (`EFIBOOT_NET=uefi`) the bootloader does not speak IP itself. DHCP
+and TFTP are left to the firmware's `EFI_PXE_BASE_CODE` protocol, and libsa's
+IP stack is not linked in at all: 14 libsa sources (`arp.c`, `bootp.c`, `ip.c`,
+`udp.c`, `net.c`, `netif.c`, `nfs.c`, `rpc.c`, `tftp.c`, ...) and efiboot's
+`efinet.c`, `dev_net.c` and `efipxe.c` are replaced by
+[src/efinet_pxe.c](src/efinet_pxe.c) and [src/conf.c](src/conf.c) — 299 objects
+instead of 315, and `-DSUPPORT_BOOTP -DSUPPORT_DHCP -DSUPPORT_TFTP` are gone.
+
+What the backend does:
+
+* `efi_pxe_probe()` enumerates the handles that carry `EFI_PXE_BASE_CODE`, one
+  entry per MAC address, and notes which one this image was loaded from (the
+  same device path matching upstream's `efinet.c` uses).
+* opening `net<N>:<file>` calls `Start()` and, unless the firmware already has
+  a lease (we were PXE booted), `Dhcp()`. The client address, next-server
+  address and DHCP boot file name are published in libsa's `myip`, `rootip` and
+  `bootfile`, so `boot.c` and `devopen.c` behave as before.
+* the TFTP file system is `EFI_PXE_BASE_CODE.Mtftp()`: `TFTP_GET_FILE_SIZE`
+  then `TFTP_READ_FILE` into pages from `AllocatePages()`, with `read`, `seek`
+  and `stat` served out of that buffer. `Mtftp()` has no notion of a file
+  offset, so a file is always fetched whole.
+* the `efi_net_*` entry points keep their upstream signatures, so nothing under
+  `sys/` had to change: `efiboot.c` still probes, `boot.c`'s `dev` command
+  still lists the interfaces (now with a `dhcp` flag), and `efifdt.c` still
+  gets the booted MAC address.
+
+Gone with `EFIBOOT_NET=uefi`: NFS root (`nfs_mount`, bootparam, RPC), RARP, and
+the libsa `netif` layer. DHCP deliberately never sets `rootpath`, so
+`devopen()` always lands on TFTP. `net0:` is still the device name and
+`boot.cfg` is unaffected. Build with `EFIBOOT_NET=libsa` if you need NFS or an
+unmodified upstream image.
+
+Three practical notes. The firmware has to actually provide
+`EFI_PXE_BASE_CODE` — the 64-bit OVMF build does; the 32-bit `OVMF32_*` build
+shipped on this machine has no network stack at all, and `net0:` then fails.
+The firmware's DHCP is PXE flavoured, so against a plain DHCP server that
+offers no boot file (QEMU's user network without `tftp=`/`bootfile=`) its
+`Dhcp()` retries for a while where libsa's `bootp()` would have returned
+immediately. And `exec.c` opens the kernel twice (`COUNT_KERNEL`, then
+`LOAD_KERNEL`), so a boot transfers it twice; upstream's libsa TFTP does the
+same, only in more and smaller transfers.
+
+### Verified in QEMU + OVMF
+
+With `make qemu TFTPDIR=<dir>` and a 324 KB MINIX kernel in that directory,
+`boot net0:netbsd` prints:
+
+```
+>>Start PXE over IPv4
+  Station IP address is 10.0.2.15
+boot: client ip: 10.0.2.15
+boot: server ip: 10.0.2.2
+boot: file name: netbsd
+```
+
+The first two lines are OVMF's own PXE code, i.e. the firmware is doing the
+DHCP. A packet capture of that boot shows the two `Mtftp()` calls on the wire:
+an `RRQ ... tsize 0` answered with `OACK tsize 324728` and then aborted (the
+size query), followed by a second `RRQ` that transfers 635 data blocks (the
+read). After the handoff the guest's `EIP` is `0x00400001` — one instruction
+into the kernel's ELF entry point, 32-bit protected mode, `ESI` pointing at the
+entry address — so the kernel really was fetched over the firmware's TFTP and
+started. A missing file reports an error and returns to the menu; a file that
+is not a kernel is fetched and then rejected (`read header short`), which
+exercises `read`/`resid`. An `EFIBOOT_NET=libsa` image booted the same way
+behaves identically, which is how the two backends were compared.
+
+## gnu-efi
+
+Vendored from [ncroxon/gnu-efi] at tag **4.0.4** (commit `37cd8f0`), not from
+netminix, whose import is still 3.0.14. To move to another release:
+
+```bash
+make update-gnu-efi                 # the pinned version in VERSION
+make update-gnu-efi GNU_EFI_REF=master
+```
+
+[tools/update-gnu-efi.sh](tools/update-gnu-efi.sh) clones upstream, copies
+`inc/`, `gnuefi/` and `lib/` (plus the `runtime`, `x86_64` and `ia32`
+subdirectories), re-applies `patches/gnu-efi/*.patch` and rewrites
+`sys/external/bsd/gnu-efi/VERSION` with the ref and commit it took.
+
+The import is otherwise **verbatim** — NetBSD's own gnu-efi tree carries ~34
+locally patched files, and this tree needs only two, because the rest of what
+those patches did is now either upstream or expressible as build
+configuration:
+
+* `-D__GNU_EFI_NO_GLIBC` makes gnu-efi use its own ELF definitions
+  (`inc/subst/elf.h`, new in 4.x) instead of `<elf.h>`.
+* `-DGNU_EFI_USE_EXTERNAL_STDARG` makes it take `va_list` from `<stdarg.h>`
+  rather than defining the `va_*` macros itself (which would clash with
+  `<sys/stdarg.h>`, already included via libsa).
+* [compat/](compat) supplies the three headers it then expects, each a
+  one-line include of the `<sys/...>` version — exactly what the NetBSD
+  sysroot would have provided: `stdint.h`, `stddef.h` and `stdarg.h` (the last
+  also defines the `ms_va_*` flavour gnu-efi's x86_64 print entry points use).
+* `EFI_ALIGN()` — NetBSD renamed gnu-efi's `ALIGN()` because `<sys/param.h>`
+  has one; 4.x renamed it upstream.
+* `%f`/`FloatToString` is still in upstream's `print.c`. It compiles and is
+  unreachable from efiboot, so it is left alone rather than patched out.
+
+The two patches that remain:
+
+| patch | why |
+| --- | --- |
+| `0001-init-leave-memset-memcpy-to-libkern.patch` | `lib/init.c` defines byte-loop `memset`/`memcpy` for libc-less environments. They are pulled in first and `-Bsymbolic` binds them locally, so they would win over libkern's x86 assembly versions and every kernel load would crawl. NetBSD's import guards them out too. |
+| `0002-x86-patchable-boot-parameters.patch` | netminix's crt0 emits the `X86_BOOT_MAGIC_EFI` header and `boot_params` area that `sys/arch/i386/stand/efiboot/*/start.S` also emits. Re-applied, and the magic still lands at file offset `0x604`, same as the netminix build. |
+
+### What changed in the image
+
+gnu-efi 4.x starts at `_entry` (`lib/entry.c`: `InitializeLib`, constructors,
+`efi_main`, destructors) instead of calling `efi_main` from `crt0` directly, so
+`lib/entry.c`, `lib/ctors.S`, `lib/va_print.c` and the rest of upstream's
+`lib/Makefile` list are now built — `mk/sources.mk` carries that list.
+
+Its linker script also gives `.rodata` its own output section instead of
+folding it into `.data`. The `objcopy -j` list in Makefile.efiboot predates
+that, so it had to grow `-j .rodata` (plus `-j .rel` and `-j .areloc` from
+upstream's own `Make.rules`): without it the PE image links and boots but
+contains no string literals at all. The section list is now
+`.text .data .reloc .dynamic .rela .rodata .dynsym`, versus
+`.text .reloc .data .dynamic .rela .dynsym` with 3.0.14.
+
+### Verified
+
+All of bootx64, bootia32, `EFIBOOT_NET=libsa`, `WERROR=yes` (both targets) and
+`EFIBOOT_FDT=yes EFIBOOT_MINIX=yes` build with one warning — the same
+`memmap set but not used` in `efiboot.c` that the netminix build has. Under
+OVMF in QEMU:
+
+| test | result |
+| --- | --- |
+| bootx64, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
+| bootx64, `boot net0:netbsd` over firmware TFTP | kernel handoff, `EIP=0x00400001` |
+| bootx64 `EFIBOOT_NET=libsa`, same TFTP boot | kernel handoff, `EIP=0x00400001` |
+| bootia32, `boot fs0:netbsd` from the ESP | kernel handoff, `EIP=0x00400001` |
+| bootia32, network | this distro's `OVMF32_CODE_4M.fd` has no network stack at all — the libsa backend fails the same way, so it is the firmware, not the port |
+
+## Re-syncing from netminix
+
+```bash
+make sync                                  # uses ../netminix/src
+make sync NETMINIX_SRC=/path/to/src        # or NETMINIX_SRC / argv
+```
+
+`tools/sync-from-netminix.sh` copies the vendored subset again, preserving
+paths. It copies whole library trees (libsa, libkern, libz, libgnuefi, gnu-efi,
+libfdt) and whole header trees (`sys/sys`, `sys/ufs`, `sys/fs/{cd9660,msdosfs}`,
+the x86 `sys/arch/*/include`, `common/include`), so flipping the
+`EFIBOOT_*`/`SUPPORT_*` knobs does not need another trip to the full tree. If a
+sync adds or removes source files, update `mk/sources.mk` to match.
+
+The one exception is the networking headers. `sys/{net,netinet,netinet6,altq}`
+are large and only 18 files in them are reachable from libsa's net code
+(`libsa/net.h` → `<net/if_ether.h>`, and transitively `netinet/in.h` →
+`<netinet6/in6.h>`, `net/if.h` → `<altq/if_altq.h>`), so the script names those
+18 explicitly instead of copying 186 files. They are genuinely required —
+without them the build stops at `libsa/net.h:41` — and with only those 18 the
+binary is byte-identical. A knob or port that needs more of those trees has to
+add the files to the list in the script.
+
+## Known limits
+
+* x86 only. The `bootaa64`, `bootarm` and `bootriscv64` sources are vendored,
+  but there is no `mk/<target>.mk` for them and the aarch64/arm/riscv headers
+  are not vendored — adding an arch means extending
+  `tools/sync-from-netminix.sh` and writing one `mk/` fragment.
+* `sys/` and `common/` are a snapshot, not a submodule. Local fixes made here
+  need to go back into netminix (and will be overwritten by `make sync`).
+  Divergence lives in `src/` instead, with the Makefile leaving the vendored
+  file out of the build: that is how `EFIBOOT_NET=uefi` replaces `conf.c`,
+  `efinet.c`, `dev_net.c` and `efipxe.c` without touching `sys/`.

@@ -1,0 +1,95 @@
+x86: emit the patchable boot parameter block.
+
+netminix carries this in its gnu-efi crt0 so that an installed boot.efi has
+the same X86_BOOT_MAGIC_EFI header and boot_params area as the i386
+bootblocks (sys/arch/i386/stand/efiboot/*/start.S).  Keep producing it, at
+the same file offset as before (0x604).
+
+--- a/gnuefi/crt0-efi-x86_64.S	2025-12-06 21:01:47.000000000 +0900
++++ b/gnuefi/crt0-efi-x86_64.S	2026-10-18 11:57:33.695603930 +0900
+@@ -34,6 +34,9 @@
+     THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+     SUCH DAMAGE.
+ */
++/* NetBSD: patchable boot parameters, as sys/arch/i386/stand/efiboot does. */
++#include <machine/asm.h>
++#include <sys/bootblock.h>
+ 	.text
+ 	.align 4
+ 
+@@ -76,6 +79,31 @@
+ 	.2byte	(IMAGE_REL_ABSOLUTE<<12) +  0		// reloc for dummy
+ 	.2byte	(IMAGE_REL_ABSOLUTE<<12) +  0		// reloc for dummy
+ 
++	/* boot parameters */
++	.text
++	.code16
++	.align 512
++.Lfake_bootxx:
++	jmp	1f
++	.balign 4
++	.long	X86_BOOT_MAGIC_EFI	/* checked by installboot */
++	.globl _C_LABEL(boot_params)
++_C_LABEL(boot_params):			/* space for patchable variables */
++	.long	1f - boot_params	/* length of this data area */
++#ifdef BOOTPARAM_DEFFLAGS
++	.long	BOOTPARAM_DEFFLAGS
++#else
++	.long	0x0
++#endif
++	.long	5			/* timeout in seconds */
++	.long	0			/* console device 0 => CONSDEV_PC */
++	.long	9600			/* serial baud rate */
++	.space	16			/* md5 boot password */
++	.space	64			/* keyboard xlat map */
++	.long	0			/* console ioaddr */
++	. = .Lfake_bootxx + 0x80	/* Space for patching unknown params */
++1:
++
+ #if defined(__ELF__) && defined(__linux__)
+ 	.section .note.GNU-stack,"",%progbits
+ #endif
+--- a/gnuefi/crt0-efi-ia32.S	2025-12-06 21:01:47.000000000 +0900
++++ b/gnuefi/crt0-efi-ia32.S	2026-10-18 11:57:33.695603930 +0900
+@@ -33,6 +33,9 @@
+     SUCH DAMAGE.
+ */
+ 
++/* NetBSD: patchable boot parameters, as sys/arch/i386/stand/efiboot does. */
++#include <machine/asm.h>
++#include <sys/bootblock.h>
+ 	.text
+ 	.align 4
+ 
+@@ -79,6 +82,31 @@
+ 	.2byte	(IMAGE_REL_ABSOLUTE<<12) +  0		// reloc for dummy
+ 	.2byte	(IMAGE_REL_ABSOLUTE<<12) +  0		// reloc for dummy
+ 
++	/* boot parameters */
++	.text
++	.code16
++	.align 512
++.Lfake_bootxx:
++	jmp	1f
++	.balign 4
++	.long	X86_BOOT_MAGIC_EFI	/* checked by installboot */
++	.globl _C_LABEL(boot_params)
++_C_LABEL(boot_params):			/* space for patchable variables */
++	.long	1f - boot_params	/* length of this data area */
++#ifdef BOOTPARAM_DEFFLAGS
++	.long	BOOTPARAM_DEFFLAGS
++#else
++	.long	0x0
++#endif
++	.long	5			/* timeout in seconds */
++	.long	0			/* console device 0 => CONSDEV_PC */
++	.long	9600			/* serial baud rate */
++	.space	16			/* md5 boot password */
++	.space	64			/* keyboard xlat map */
++	.long	0			/* console ioaddr */
++	. = .Lfake_bootxx + 0x80	/* Space for patching unknown params */
++1:
++
+ #if defined(__ELF__) && defined(__linux__)
+ 	.section .note.GNU-stack,"",%progbits
+ #endif

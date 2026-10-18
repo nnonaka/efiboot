@@ -1,0 +1,392 @@
+#	Standalone build of the NetBSD/MINIX EFI bootloader (efiboot).
+#
+#	This tree is a self contained copy of sys/stand/efiboot and the parts of
+#	the NetBSD source tree it depends on (libsa, libkern, libz, libgnuefi,
+#	gnu-efi, libfdt and the headers they include).  It builds with a plain
+#	host toolchain and GNU make -- no NetBSD build.sh, no nbmake, no
+#	tooldir, no DESTDIR.
+#
+#	Usage:
+#		make				bootx64.efi (amd64)
+#		make TARGET=bootia32		bootia32.efi (i386, needs -m32)
+#		make qemu			boot it under OVMF in QEMU
+#		make qemu TFTPDIR=<dir>		... with <dir> served over TFTP
+#		make clean | cleandir
+#		make sync			re-vendor from a netminix tree
+#		make update-gnu-efi		re-vendor gnu-efi from upstream
+#		make help
+#
+#	Knobs (see also mk/<target>.mk):
+#		EFIBOOT_ACPI=yes|no		ACPI boot support
+#		EFIBOOT_MULTIBOOT2=yes|no	multiboot2 kernels
+#		EFIBOOT_MINIX=yes|no		MINIX kernels (needs EFIBOOT_FDT=yes)
+#		EFIBOOT_FDT=yes|no		devicetree boot support
+#		EFIBOOT_NET=uefi|libsa		firmware DHCP/TFTP, or libsa's
+#						own IP stack over SNP
+#		EFIBOOT_TIMEOUT=5		boot menu timeout
+#		EFIBOOT_DEBUG=yes|no		-DEFIBOOT_DEBUG
+#		WERROR=yes|no			treat warnings as errors
+#		V=1				echo the command lines
+#
+#	Toolchain: CC/LD/AR/OBJCOPY/OBJDUMP, or CROSS_COMPILE=<prefix>-.
+
+TOPDIR		:= $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+TARGET		?= bootx64
+O		?= build/$(TARGET)
+
+CROSS_COMPILE	?=
+ifeq ($(origin CC),default)
+CC		:= $(CROSS_COMPILE)gcc
+endif
+ifeq ($(origin AR),default)
+AR		:= $(CROSS_COMPILE)ar
+endif
+LD		?= $(CROSS_COMPILE)ld
+OBJCOPY		?= $(CROSS_COMPILE)objcopy
+OBJDUMP		?= $(CROSS_COMPILE)objdump
+
+EFIBOOT_TIMEOUT	?= 5
+EFIBOOT_DEBUG	?= no
+EFIBOOT_NET	?= uefi
+WERROR		?= no
+
+ifeq ($(wildcard $(TOPDIR)/mk/$(TARGET).mk),)
+$(error unknown TARGET '$(TARGET)'; available: \
+    $(patsubst $(TOPDIR)/mk/%.mk,%,$(filter-out %/sources.mk,$(wildcard $(TOPDIR)/mk/*.mk))))
+endif
+
+include mk/sources.mk
+include mk/$(TARGET).mk
+
+LDSCRIPT	= $(GNUEFI)/gnuefi/elf_$(GNUEFIARCH)_efi.lds
+VERSIONFILE	= $(EFI)/version
+
+#
+#	Sources.
+#
+
+PROG_SRCS	= \
+	$(GNUEFI)/gnuefi/crt0-efi-$(GNUEFIARCH).S \
+	$(GNUEFI)/gnuefi/reloc_$(GNUEFIARCH).c \
+	$(EFIBOOT_SRCS) \
+	$(EXTRA_SRCS)
+
+ifeq ($(EFIBOOT_ACPI),yes)
+PROG_SRCS	+= $(EFIBOOT_SRCS.acpi)
+OPT_CPPFLAGS	+= -DEFIBOOT_ACPI
+endif
+ifeq ($(EFIBOOT_MULTIBOOT2),yes)
+PROG_SRCS	+= $(EFIBOOT_SRCS.multiboot2)
+OPT_CPPFLAGS	+= -DEFIBOOT_MULTIBOOT2
+endif
+ifeq ($(EFIBOOT_FDT),yes)
+PROG_SRCS	+= $(EFIBOOT_SRCS.fdt) $(LIBFDT_SRCS)
+OPT_CPPFLAGS	+= -DEFIBOOT_FDT -I$(FDT)
+endif
+ifeq ($(EFIBOOT_MINIX),yes)
+ifneq ($(EFIBOOT_FDT),yes)
+$(error EFIBOOT_MINIX=yes requires EFIBOOT_FDT=yes)
+endif
+PROG_SRCS	+= $(EFIBOOT_SRCS.minix)
+OPT_CPPFLAGS	+= -DEFIBOOT_MINIX
+endif
+ifeq ($(EFIBOOT_DEBUG),yes)
+OPT_CPPFLAGS	+= -DEFIBOOT_DEBUG
+endif
+
+#	Network backend.  "uefi" hands DHCP and TFTP to the firmware's
+#	EFI_PXE_BASE_CODE protocol and leaves libsa's IP stack out of the
+#	image; "libsa" is the upstream configuration.
+ifeq ($(EFIBOOT_NET),uefi)
+PROG_SRCS	+= $(EFIBOOT_SRCS.net_uefi)
+OPT_CPPFLAGS	+= -DEFIBOOT_NET_UEFI
+else ifeq ($(EFIBOOT_NET),libsa)
+PROG_SRCS	+= $(EFIBOOT_SRCS.net_libsa)
+LIBSA_SRCS	+= $(LIBSA_SRCS.net)
+OPT_CPPFLAGS	+= -DSUPPORT_BOOTP -DSUPPORT_DHCP -DSUPPORT_TFTP
+else
+$(error EFIBOOT_NET must be uefi or libsa (got '$(EFIBOOT_NET)'))
+endif
+
+KERN_SRCS	= $(LIBKERN_SRCS) $(LIBKERN_ARCH_SRCS) $(COMPILER_RT_SRCS)
+GNUEFI_SRCS	= $(LIBGNUEFI_SRCS) $(LIBGNUEFI_ARCH_SRCS)
+
+#	src -> $(O)/src.o, for both .c and .S
+toobj		= $(addprefix $(O)/,$(addsuffix .o,$(basename $(1))))
+
+PROG_OBJS	= $(call toobj,$(PROG_SRCS)) $(O)/vers.o
+LIBSA_OBJS	= $(call toobj,$(LIBSA_SRCS))
+LIBKERN_OBJS	= $(call toobj,$(KERN_SRCS))
+LIBZ_OBJS	= $(call toobj,$(LIBZ_SRCS))
+LIBGNUEFI_OBJS	= $(call toobj,$(GNUEFI_SRCS))
+CRT_OBJS	= $(call toobj,$(COMPILER_RT_SRCS))
+
+ALL_OBJS	= $(PROG_OBJS) $(LIBSA_OBJS) $(LIBKERN_OBJS) $(LIBZ_OBJS) \
+		  $(LIBGNUEFI_OBJS)
+
+#	Link order from Makefile.efiboot: libsa is listed twice on purpose.
+LIBS		= $(O)/libgnuefi.a $(O)/libsa.a $(O)/libz.a $(O)/libkern.a \
+		  $(O)/libsa.a
+
+#
+#	Flags.  These are the flags the NetBSD build uses for this program,
+#	with the sysroot and tooldir specific bits dropped.
+#
+#	-D__NetBSD__ replaces what the NetBSD cross compiler predefines: the
+#	vendored sources use it to pick <sys/stdint.h> and <sys/exec_elf.h>
+#	over the host's <stdint.h>/<elf.h>, so with -nostdinc every header
+#	comes from this tree and no sysroot is needed.
+#
+#	gnu-efi is vendored unmodified, so it is told the same thing with its
+#	own knobs: __GNU_EFI_NO_GLIBC selects its built-in ELF definitions
+#	(inc/subst/elf.h) over <elf.h>, GNU_EFI_USE_EXTERNAL_STDARG makes it
+#	use <stdarg.h>, and compat/ holds the three sysroot headers it expects
+#	(<stdint.h>, <stddef.h>, <stdarg.h>), each a one-line include of the
+#	<sys/...> version.
+#
+
+KLINKS		= $(O)/include
+
+INCLUDES	= \
+	-I$(KLINKS) \
+	-I$(GNUEFI)/inc -I$(GNUEFI)/inc/$(GNUEFIARCH) -I$(GNUEFI)/inc/protocol \
+	-Isys -I$(EFI) -I$(EFI)/$(TARGET) -I$(SA) \
+	-Icommon/include -Icommon/include/libc \
+	-I$(LIBC)/quad -I$(LIBC)/string -I$(LIBC)/hash/sha3 \
+	-I$(LIBC)/arch/$(LIBKERN_ARCH)/string \
+	-I$(LIBC)/arch/$(LIBKERN_ARCH)/atomic \
+	-I$(KERN)/arch/$(LIBKERN_ARCH) \
+	-I$(LIBZ) -I$(ZLIB) \
+	-Isys/lib/libgnuefi -Isys/lib/libgnuefi/arch/$(LIBGNUEFI_ARCH) \
+	-I$(GNUEFI)/lib \
+	-Icompat
+
+CPPFLAGS	= $(CPUFLAGS) $(TARGET_CPPFLAGS) $(OPT_CPPFLAGS) $(INCLUDES) \
+	-nostdinc -D_STANDALONE -DEFIBOOT -DPROGRESS_FN=efi_progress \
+	-D__NetBSD__ \
+	-D__GNU_EFI_NO_GLIBC -DGNU_EFI_USE_EXTERNAL_STDARG \
+	-DHEAP_VARIABLE \
+	-DSUPPORT_CD9660 -D'devb2cdb(bno)=(bno)' \
+	-DSUPPORT_DOSFS \
+	-DLIBSA_ENABLE_LS_OP -DLIBSA_FFS_EI -DLIBSA_DISKLABEL_EI \
+	-DDEFAULT_TIMEOUT=$(EFIBOOT_TIMEOUT) \
+	-Wall -Wmissing-prototypes -Wno-pointer-sign
+
+#	libsa's own CPPFLAGS (Makefile.efiboot: SAMISCCPPFLAGS, plus what
+#	libsa/Makefile adds for this configuration).
+SA_CPPFLAGS	= \
+	-DLIBSA_PRINTF_LONGLONG_SUPPORT -DLIBSA_PRINTF_WIDTH_SUPPORT \
+	-D'cdb2devb(bno)=(bno)' \
+	-DCOMPAT_UFS -D__INTERNAL_LIBSA_CREAD -DLIBSA_BIENDIAN_SUPPORT
+
+CFLAGS		= $(TARGET_CFLAGS) \
+	-std=gnu11 -O2 -g -fpic -fshort-wchar -fno-strict-aliasing \
+	-ffreestanding -fno-stack-protector \
+	-Wno-address-of-packed-member -Wno-error=unused-but-set-variable
+ifeq ($(WERROR),yes)
+CFLAGS		+= -Werror
+endif
+
+AFLAGS		= -x assembler-with-cpp
+
+#	The hand written libkern .S files have no .note.GNU-stack; GNU ld warns
+#	about that even though it is meaningless for an EFI image.
+LD_NOWARN	:= $(shell $(LD) --help 2>/dev/null | \
+		     grep -q no-warn-execstack && echo --no-warn-execstack)
+
+LDFLAGS		= -m $(LD_EMULATION) --no-dynamic-linker --noinhibit-exec \
+	-nostdlib -T $(LDSCRIPT) -Bsymbolic -shared --defsym=EFI_SUBSYSTEM=0xa \
+	$(LD_NOWARN)
+
+#	Per group and per file warning tweaks, as in the NetBSD Makefiles.
+$(LIBSA_OBJS):	XCPPFLAGS = $(SA_CPPFLAGS)
+$(CRT_OBJS):	XCFLAGS = -Wno-missing-prototypes -Wno-old-style-definition \
+			  -Wno-strict-prototypes -Wno-uninitialized
+#	gnu-efi is not built with -Wmissing-prototypes upstream (_relocate,
+#	_entry and friends have no header), so do not ask for it here.
+$(LIBGNUEFI_OBJS) $(call toobj,$(GNUEFI)/gnuefi/reloc_$(GNUEFIARCH).c): \
+		XCFLAGS = -Wno-missing-prototypes
+$(O)/$(GNUEFI)/lib/boxdraw.o:	XCFLAGS = -Wno-missing-prototypes \
+				  -Wno-missing-field-initializers
+$(O)/$(GNUEFI)/lib/guid.o:	XCFLAGS = -Wno-missing-prototypes \
+				  -Wno-missing-field-initializers
+$(O)/$(GNUEFI)/lib/hw.o:	XCFLAGS = -Wno-missing-prototypes -Wno-shadow
+$(O)/$(GNUEFI)/lib/smbios.o:	XCFLAGS = -Wno-missing-prototypes \
+				  -Wno-int-to-pointer-cast
+$(O)/$(UTIL)/snprintb.o:	XCFLAGS = -Wno-format-nonliteral
+#	From libkern/Makefile.compiler-rt.
+$(O)/$(CRT)/int_util.o:		XCPPFLAGS = -DKERNEL_USE
+$(O)/$(CRT)/udivmoddi4.o:	XCFLAGS += -fnon-call-exceptions
+
+#
+#	Rules.
+#
+
+ifeq ($(V),1)
+Q =
+else
+Q = @
+endif
+
+all: $(O)/$(PROG)
+
+#	The "machine", "x86", ... include links that the NetBSD build creates
+#	with bsd.klinks.mk.
+$(KLINKS)/.stamp:
+	$(Q)mkdir -p $(KLINKS)
+	$(Q)ln -sfn $(TOPDIR)/sys/arch/$(MACHINE_INCLUDE)/include $(KLINKS)/machine
+	$(Q)for a in amd64 i386 x86 xen; do \
+		test -d $(TOPDIR)/sys/arch/$$a/include && \
+		    ln -sfn $(TOPDIR)/sys/arch/$$a/include $(KLINKS)/$$a; \
+	done
+	$(Q)touch $@
+
+$(O)/vers.c: $(VERSIONFILE) $(TOPDIR)/sys/conf/newvers_stand.sh
+	@echo "  VERS    $@"
+	$(Q)mkdir -p $(O)
+	$(Q)cd $(O) && TOOL_AWK=awk TOOL_DATE=date sh \
+	    $(TOPDIR)/sys/conf/newvers_stand.sh -m $(VERSIONMACHINE) \
+	    $(if $(SOURCE_DATE_EPOCH),-D $(SOURCE_DATE_EPOCH)) \
+	    $(TOPDIR)/$(VERSIONFILE) $(NEWVERSWHAT)
+
+$(O)/vers.o: $(O)/vers.c | $(KLINKS)/.stamp
+	@echo "  CC      $(<:$(O)/%=%)"
+	$(Q)$(CC) $(CPPFLAGS) $(XCPPFLAGS) $(CFLAGS) $(XCFLAGS) \
+	    -MD -MP -c -o $@ $<
+
+$(O)/%.o: %.c | $(KLINKS)/.stamp
+	@echo "  CC      $<"
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CC) $(CPPFLAGS) $(XCPPFLAGS) $(CFLAGS) $(XCFLAGS) \
+	    -MD -MP -c -o $@ $<
+
+$(O)/%.o: %.S | $(KLINKS)/.stamp
+	@echo "  AS      $<"
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CC) $(CPPFLAGS) $(XCPPFLAGS) $(AFLAGS) -MD -MP -c -o $@ $<
+
+$(O)/libsa.a: $(LIBSA_OBJS)
+	@echo "  AR      $@"
+	$(Q)rm -f $@ && $(AR) crD $@ $^
+
+$(O)/libkern.a: $(LIBKERN_OBJS)
+	@echo "  AR      $@"
+	$(Q)rm -f $@ && $(AR) crD $@ $^
+
+$(O)/libz.a: $(LIBZ_OBJS)
+	@echo "  AR      $@"
+	$(Q)rm -f $@ && $(AR) crD $@ $^
+
+$(O)/libgnuefi.a: $(LIBGNUEFI_OBJS)
+	@echo "  AR      $@"
+	$(Q)rm -f $@ && $(AR) crD $@ $^
+
+$(O)/$(PROG).so: $(PROG_OBJS) $(LIBS) $(LDSCRIPT) $(MAKEFILE_LIST)
+	@echo "  LD      $@"
+	$(Q)$(LD) $(LDFLAGS) -o $@.tmp $(PROG_OBJS) $(LIBS)
+	$(Q)if $(OBJDUMP) -t $@.tmp | grep '\*UND\*'; then \
+		echo "Undefined symbols" >&2; rm -f $@.tmp; exit 1; \
+	fi
+	$(Q)mv $@.tmp $@
+
+#	Section list from gnu-efi's own Make.rules (plus .dynsym, which
+#	Makefile.efiboot copies).  .rodata matters: since gnu-efi 4.x the
+#	linker script gives it its own section instead of folding it into
+#	.data, so leaving it out produces an image with no string literals.
+$(O)/$(PROG): $(O)/$(PROG).so
+	@echo "  OBJCOPY $@"
+	$(Q)$(OBJCOPY) -j .text -j .sdata -j .data -j .rodata -j .dynamic \
+	    -j .dynsym -j .rel -j .rela -j .rel.* -j .rela.* -j .rel* \
+	    -j .rela* -j .areloc -j .reloc \
+	    $(OBJCOPY_FORMAT) $< $@
+	@echo "  ==>     $@"
+
+#
+#	Boot the result under OVMF.  The ESP is served to the firmware
+#	straight out of a directory, so there is no image to build.
+#
+#	Quit QEMU with "C-a x".  The ESP is handed to the firmware straight out
+#	of a directory (QEMU's vvfat), so drop a kernel into build/<target>/esp
+#	and it will show up as hd0 in the bootloader.
+QEMU.bootx64	 = qemu-system-x86_64
+QEMU.bootia32	 = qemu-system-i386
+QEMU		?= $(QEMU.$(TARGET))
+
+OVMF_CODE.bootx64  = /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/edk2/x64/OVMF_CODE.fd
+OVMF_VARS.bootx64  = /usr/share/OVMF/OVMF_VARS_4M.fd /usr/share/edk2/x64/OVMF_VARS.fd
+OVMF_CODE.bootia32 = /usr/share/OVMF/OVMF32_CODE_4M.fd /usr/share/edk2/ia32/OVMF_CODE.fd
+OVMF_VARS.bootia32 = /usr/share/OVMF/OVMF32_VARS_4M.fd /usr/share/edk2/ia32/OVMF_VARS.fd
+OVMF_CODE	?= $(firstword $(wildcard $(OVMF_CODE.$(TARGET))))
+OVMF_VARS	?= $(firstword $(wildcard $(OVMF_VARS.$(TARGET))))
+
+QEMUFLAGS	?= -m 512 -machine q35 -display none -serial mon:stdio -no-reboot
+
+#	TFTPDIR=<dir> serves <dir> from QEMU's built-in TFTP server at
+#	10.0.2.2, which is what "boot net0:<file>" then talks to.  Without it
+#	QEMU's default NIC is used, which still answers DHCP.
+BOOTFILE	?= netbsd
+ifneq ($(TFTPDIR),)
+QEMUNET		 = -netdev user,id=n0,tftp=$(TFTPDIR),bootfile=$(BOOTFILE) \
+		   -device e1000,netdev=n0
+endif
+
+ESP		?= $(O)/esp
+ESPNAME.bootx64	 = BOOTX64.EFI
+ESPNAME.bootia32 = BOOTIA32.EFI
+
+esp: $(O)/$(PROG)
+	$(Q)mkdir -p $(ESP)/EFI/BOOT
+	$(Q)cp $(O)/$(PROG) $(ESP)/EFI/BOOT/$(ESPNAME.$(TARGET))
+	@echo "  ==>     $(ESP)/EFI/BOOT/$(ESPNAME.$(TARGET))"
+
+$(O)/ovmf_vars.fd:
+	@test -n "$(OVMF_VARS)" || \
+	    { echo "no OVMF variable store found; set OVMF_VARS=" >&2; exit 1; }
+	$(Q)cp $(OVMF_VARS) $@
+
+qemu: esp $(O)/ovmf_vars.fd
+	@test -n "$(OVMF_CODE)" || \
+	    { echo "no OVMF firmware found; set OVMF_CODE=" >&2; exit 1; }
+	$(QEMU) $(QEMUFLAGS) $(QEMUNET) \
+	    -drive if=pflash,format=raw,unit=0,readonly=on,file=$(OVMF_CODE) \
+	    -drive if=pflash,format=raw,unit=1,file=$(O)/ovmf_vars.fd \
+	    -drive file=fat:rw:$(ESP),format=raw,if=ide
+
+#
+#	Housekeeping.
+#
+
+clean:
+	rm -rf $(O)
+
+cleandir distclean:
+	rm -rf build
+
+sync:
+	$(TOPDIR)/tools/sync-from-netminix.sh $(NETMINIX_SRC)
+
+#	gnu-efi comes from upstream, not from netminix; GNU_EFI_REF picks the
+#	tag/branch (default: the version in sys/external/bsd/gnu-efi/VERSION).
+update-gnu-efi:
+	$(TOPDIR)/tools/update-gnu-efi.sh $(GNU_EFI_REF)
+
+TARGETS = $(patsubst mk/%.mk,%,$(filter-out mk/sources.mk,$(wildcard mk/*.mk)))
+
+help:
+	@echo "targets:   $(TARGETS)   (make TARGET=<name>)"
+	@echo "current:   TARGET=$(TARGET) -> $(O)/$(PROG)"
+	@echo "toolchain: CC=$(CC) LD=$(LD) OBJCOPY=$(OBJCOPY)"
+	@echo "options:   EFIBOOT_ACPI=$(EFIBOOT_ACPI)" \
+	    "EFIBOOT_MULTIBOOT2=$(EFIBOOT_MULTIBOOT2)" \
+	    "EFIBOOT_FDT=$(EFIBOOT_FDT) EFIBOOT_MINIX=$(EFIBOOT_MINIX)" \
+	    "EFIBOOT_NET=$(EFIBOOT_NET)"
+	@echo "gnu-efi:   $(shell sed -n 's/^version:[[:space:]]*/version /p' \
+	    $(TOPDIR)/sys/external/bsd/gnu-efi/VERSION 2>/dev/null)"
+	@echo "rules:     all esp qemu clean cleandir sync update-gnu-efi help"
+	@echo "objects:   $(words $(ALL_OBJS)) in $(O)"
+
+.PHONY: all clean cleandir distclean esp qemu sync update-gnu-efi help
+.SUFFIXES:
+.SECONDARY:
+
+-include $(ALL_OBJS:.o=.d)

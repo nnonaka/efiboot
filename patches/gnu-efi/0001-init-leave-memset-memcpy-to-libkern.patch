@@ -1,0 +1,25 @@
+Leave memset()/memcpy() to libkern.
+
+gnu-efi's lib/init.c defines byte-at-a-time memset()/memcpy() for
+environments with no libc.  We link against libkern, which has the x86
+assembly versions, and gnu-efi's copies win (they are pulled in first and
+-Bsymbolic binds them locally), so a kernel load would crawl through a byte
+loop.  Guard them out, as NetBSD's own gnu-efi import does.
+
+--- a/lib/init.c	2025-12-06 21:01:47.000000000 +0900
++++ b/lib/init.c	2026-10-18 11:57:10.812196151 +0900
+@@ -183,6 +183,8 @@
+  * even when -ffreestanding or /NODEFAULTLIB are in effect.
+  */
+ 
++#if !defined(__NetBSD__)	/* libkern has (faster) ones */
++
+ #ifndef __SIZE_TYPE__
+ #define __SIZE_TYPE__ UINTN
+ #endif
+@@ -207,3 +209,5 @@
+ 
+     return dest;
+ }
++
++#endif /* !__NetBSD__ */
