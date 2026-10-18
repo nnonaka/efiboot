@@ -73,7 +73,7 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | NetBSD | always built | ELF kernels through libsa's `loadfile()` — the path this bootloader is | [doc/support-netbsd.md](doc/support-netbsd.md) |
 | MINIX | `EFIBOOT_MULTIBOOT2`, `EFIBOOT_MINIX` | multiboot2 kernels (what the x86 ones are) off MFS partitions, and the devicetree `minix` path | [doc/support-minix.md](doc/support-minix.md) |
 | FreeBSD | `EFIBOOT_FREEBSD`, `EFIBOOT_ZFS` | amd64 kernels, 12 and newer, with modules, UFS slices and ZFS pools | [doc/support-freebsd.md](doc/support-freebsd.md) |
-| Linux | `EFIBOOT_LINUX` | x86-64 `bzImage` with an initrd | [doc/support-linux.md](doc/support-linux.md) |
+| Linux | `EFIBOOT_LINUX` | x86-64 `bzImage` with an initrd, from the ESP or an ext2/ext4 `/boot` | [doc/support-linux.md](doc/support-linux.md) |
 
 A FreeBSD or Linux kernel boots with the ordinary `boot` command:
 [src/exec_hook.c](src/exec_hook.c) looks at the file and picks the loader, so

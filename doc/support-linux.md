@@ -97,41 +97,66 @@ and reaches an initramfs shell. (It stops there because this is a netboot
 image with no `nbd`/`alpine_repo` arguments, not because of the handoff.)
 
 
-## Reading an ext2 /boot
+## Reading /boot off ext2 or ext4
 
 The kernel does not have to come from the ESP: libsa's ext2 reader is
 registered in `file_system[]` ([src/conf.c](../src/conf.c)) and the Linux
 filesystem data GPT type is in the partition type table
-([src/efiblock.c](../src/efiblock.c)), so an ext2 partition is enumerated and
-can be read:
+([src/efiblock.c](../src/efiblock.c)), so the partition is enumerated and can
+be read:
 
 ```
 > dev
-hd1 (120 MB): PciRoot(0)/Pci(0x1F,0x2)/Sata(0x1,0xFFFF,0x0)
-  hd1a "boot" (99 MB): Linux Ext2
-> boot hd1a:/boot/vmlinuz console=ttyS0 initrd=hd1a:/boot/initrd.img
+hd1 (210 MB): PciRoot(0)/Pci(0x1F,0x2)/Sata(0x1,0xFFFF,0x0)
+  hd1a "boot" (199 MB): Linux Ext2
+> boot hd1a:/boot/vmlinuz-virt console=ttyS0 initrd=hd1a:/boot/initramfs-virt
 ```
 
-ext4 is refused, not read: nothing in the reader walks an extent tree. A file
-system with the `extent` feature — which is every ext4 one — is rejected with
-`ENODEV` rather than accepted and misread, and `ext2` without extents is what
-works.
+ext4 works too: an inode with `EXT2_EXTENTS` maps its blocks with an extent
+tree, and `extent_map()` in [src/ext2fs.c](../src/ext2fs.c) walks it — the
+root in the inode's 60 bytes of `e2di_blocks`, index nodes read from disk on
+the way down, extents at the leaves. A logical block that no extent covers is
+a hole, as is an unwritten extent (`ee_len > 32768`), and both read as zeros,
+which is what the indirect path already does for disk block 0. Entry counts
+are checked against what each node can hold and the depth has to decrease on
+the way down, since this is all on-disk data. The 48-bit physical block
+numbers of a `64bit` file system are refused past 2³¹ rather than truncated:
+`indp_t` is 32 bits here, as everywhere else in this reader.
 
 Registering that reader meant fixing it first: it had never been reachable
 from this bootloader, and it did not survive contact with a file system
 `mke2fs` makes today. [src/ext2fs.c](../src/ext2fs.c) is a copy of
-`sys/lib/libsa/ext2fs.c` with three fixes, each marked `LOCAL FIX` and
-described in its head comment — a 256 byte on-disk inode overflowing the
-128 byte copy in `struct file` (which took `f_nishift` with it and divided by
-zero on the first indirect block), the group descriptor table being loaded as
-if its on-disk entries were the 64 byte ext4 ones, and `EXTENTS` being
-accepted by the superblock check.
+`sys/lib/libsa/ext2fs.c`, with each change marked `LOCAL FIX` and described in
+its head comment:
+
+| what was wrong | what it did |
+| --- | --- |
+| `read_inode()` copied a 256 byte on-disk inode into the 128 byte `f_di` in `struct file` | took `f_nishift` and the indirect cache with it, and divided by zero on the first indirect block (`#DE` in the loader) |
+| `read_gdblock()` loaded the group descriptor table as if its entries were the 64 byte ext4 ones | misread every descriptor on a file system with more than one block group (`EIO`) |
+| `EXT2F_INCOMPAT_SUPP` claimed `EXTENTS` with nothing to walk a tree | accepted an ext4 file system and then misread it; it is read properly now |
+
+### Verified
+
+| file system | what it exercises | result |
+| --- | --- | --- |
+| ext2, 48MB, 1K blocks, 256 byte inodes | 6 block groups, indirect blocks | `ls` and `boot` of a kernel read off it |
+| ext2, 100MB, 4K blocks | one group, indirect blocks | same |
+| ext4, 100MB (`has_journal,extent,64bit,flex_bg,metadata_csum`) | extent tree, depth 0, with holes in the file | same |
+| ext4, same, a file fragmented into 60 extents | extent tree, depth 1, i.e. an index node | same |
+| ext4, 200MB, Alpine's `vmlinuz-virt` + `initramfs-virt` | a 12MB kernel and a 9.6MB initrd through the extent path | Linux 6.18.52 to an initramfs shell |
+
+The fragmented file was made by writing 120 small files with `debugfs`,
+deleting every other one and writing the kernel into the holes;
+`debugfs -R "ex /frag"` shows the resulting tree (`0/ 1` root, `1/ 1` leaf
+with 60 entries).
 
 ## Known limits
 
 * x86-64 only, and the kernel needs a 64-bit entry point (boot protocol 2.12
   or newer). What else is left out of the protocol is listed above.
-* An ext2 `/boot` can be read; ext4 cannot, because the reader has no extent
-  support. [src/ext2fs.c](../src/ext2fs.c) is a copy of a vendored file, so a
-  `make sync` that changes `sys/lib/libsa/ext2fs.c` needs its three fixes
-  re-applied by hand.
+* [src/ext2fs.c](../src/ext2fs.c) is a copy of a vendored file, so a
+  `make sync` that changes `sys/lib/libsa/ext2fs.c` needs the fixes and the
+  extent support re-applied by hand.
+* Physical block numbers past 2³¹ are refused (`EFBIG`), so a `/boot` living
+  that far into a large disk cannot be read. Nothing verifies metadata
+  checksums either; this is a reader for booting, not for repairing.

@@ -26,9 +26,10 @@
  *	is what the kernel's ext2fs uses.  Only a single-group file system
  *	escaped this.
  *
- *	EXT2F_INCOMPAT_SUPP claims EXTENTS, but nothing here walks an extent
- *	tree -- the reader only knows direct and indirect blocks -- so an
- *	ext4 file system was accepted and then misread.  It is refused now.
+ *	EXT2F_INCOMPAT_SUPP claims EXTENTS, but nothing here walked an extent
+ *	tree -- the reader only knew direct and indirect blocks -- so an ext4
+ *	file system was accepted and then misread.  extent_map() reads one
+ *	now; see its comment.
  *
  * Big-endian hosts: e2fs_iload()/e2fs_cgload() byteswap whole structures, so
  * the clamped and per-descriptor copies below would need their own loops
@@ -153,6 +154,158 @@ read_inode(ino32_t inumber, struct open_file *f)
 }
 
 /*
+ * LOCAL FIX (ext4): an inode with EXT2_EXTENTS maps its blocks with an
+ * extent tree instead of the direct/indirect list, and nothing in the
+ * vendored file reads one, so block_map() walked the tree as if it were
+ * block pointers.  The format is sys/ufs/ext2fs/ext2fs_extents.h; that
+ * header is not included here because it drags in the kernel's struct
+ * inode and struct buf, so the three on-disk structures are repeated.
+ *
+ * The root lives in the 60 bytes of e2di_blocks: a header and up to four
+ * entries.  Entries are sorted by logical block; at depth 0 they are
+ * extents, above that they are indices pointing at a block holding the next
+ * node down.  A logical block that no extent covers is a hole, as is an
+ * unwritten extent (ee_len > 32768), and both read as zeros -- which
+ * buf_read_file() already does for disk block 0.
+ *
+ * Everything here is on-disk data, so entry counts are checked against what
+ * the node can hold and the depth has to decrease on the way down.
+ */
+#define	EXT4_EXT_MAGIC		0xf30a
+#define	EXT4_EXT_MAXDEPTH	5	/* the format allows at most 5 */
+#define	EXT4_EXT_UNWRITTEN	32768	/* ee_len above this: unwritten */
+
+struct ext4_ehdr {			/* struct ext4_extent_header */
+	uint16_t	eh_magic;
+	uint16_t	eh_ecount;
+	uint16_t	eh_max;
+	uint16_t	eh_depth;
+	uint32_t	eh_gen;
+};
+
+struct ext4_eidx {			/* struct ext4_extent_index */
+	uint32_t	ei_blk;
+	uint32_t	ei_leaf_lo;
+	uint16_t	ei_leaf_hi;
+	uint16_t	ei_unused;
+};
+
+struct ext4_ext {			/* struct ext4_extent */
+	uint32_t	e_blk;
+	uint16_t	e_len;
+	uint16_t	e_start_hi;
+	uint32_t	e_start_lo;
+};
+
+/*
+ * A 48 bit physical block number, refused if it does not fit the 32 bit
+ * block numbers the rest of this reader uses.
+ */
+static int
+ext4_pblk(uint32_t lo, uint16_t hi, indp_t *out)
+{
+	uint64_t pblk;
+
+	pblk = (uint64_t)fs2h32(lo) | ((uint64_t)fs2h16(hi) << 32);
+	if (pblk > (uint64_t)INT32_MAX)
+		return EFBIG;
+	*out = (indp_t)pblk;
+
+	return 0;
+}
+
+static int
+extent_map(struct open_file *f, indp_t file_block, indp_t *disk_block_p)
+{
+	struct file *fp = (struct file *)f->f_fsdata;
+	struct m_ext2fs *fs = fp->f_fs;
+	const struct ext4_ehdr *eh;
+	const struct ext4_eidx *ei;
+	const struct ext4_ext *ex;
+	uint8_t *buf = (uint8_t *)fp->f_buf;
+	size_t nodesz, rsize;
+	uint32_t blk, len, want;
+	indp_t pblk;
+	uint16_t i, n, depth, lastdepth;
+	int rc;
+
+	want = (uint32_t)file_block;
+
+	eh = (const void *)fp->f_di.e2di_blocks;
+	nodesz = sizeof(fp->f_di.e2di_blocks);
+	lastdepth = EXT4_EXT_MAXDEPTH + 1;
+
+	for (;;) {
+		if (fs2h16(eh->eh_magic) != EXT4_EXT_MAGIC)
+			return EINVAL;
+
+		n = fs2h16(eh->eh_ecount);
+		depth = fs2h16(eh->eh_depth);
+		if (depth >= lastdepth)
+			return EINVAL;		/* must shrink on the way down */
+		lastdepth = depth;
+		if (sizeof(*eh) + (size_t)n * sizeof(*ex) > nodesz)
+			return EINVAL;		/* more entries than it holds */
+
+		if (depth == 0)
+			break;
+
+		/* The last index whose first block is not past ours. */
+		ei = (const void *)(eh + 1);
+		for (i = n; i > 0; i--)
+			if (fs2h32(ei[i - 1].ei_blk) <= want)
+				break;
+		if (i == 0) {
+			*disk_block_p = 0;	/* before the first index */
+			return 0;
+		}
+		rc = ext4_pblk(ei[i - 1].ei_leaf_lo, ei[i - 1].ei_leaf_hi,
+		    &pblk);
+		if (rc != 0)
+			return rc;
+
+		twiddle();
+		rc = DEV_STRATEGY(f->f_dev)(f->f_devdata, F_READ,
+		    FSBTODB(fs, pblk), fs->e2fs_bsize, buf, &rsize);
+		if (rc != 0)
+			return rc;
+		if (rsize != (size_t)fs->e2fs_bsize)
+			return EIO;
+
+		eh = (const void *)buf;
+		nodesz = fs->e2fs_bsize;
+	}
+
+	ex = (const void *)(eh + 1);
+	for (i = 0; i < n; i++) {
+		blk = fs2h32(ex[i].e_blk);
+		if (want < blk)
+			break;			/* sorted: this is a hole */
+		len = fs2h16(ex[i].e_len);
+		if (len > EXT4_EXT_UNWRITTEN) {
+			/* unwritten, so it reads as zeros */
+			if (want < blk + (len - EXT4_EXT_UNWRITTEN)) {
+				*disk_block_p = 0;
+				return 0;
+			}
+			continue;
+		}
+		if (want < blk + len) {
+			rc = ext4_pblk(ex[i].e_start_lo, ex[i].e_start_hi,
+			    &pblk);
+			if (rc != 0)
+				return rc;
+			*disk_block_p = pblk + (indp_t)(want - blk);
+			return 0;
+		}
+	}
+
+	*disk_block_p = 0;			/* past the last extent */
+
+	return 0;
+}
+
+/*
  * Given an offset in a file, find the disk block number that
  * contains that block.
  */
@@ -194,6 +347,10 @@ block_map(struct open_file *f, indp_t file_block, indp_t *disk_block_p)
 	 *		EXT2FS_NDADDR + EXT2_NINDIR(fs) + EXT2_NINDIR(fs)**2
 	 *			+ EXT2_NINDIR(fs)**3 - 1
 	 */
+
+	/* LOCAL FIX (ext4): an extent mapped inode has no block list */
+	if ((fp->f_di.e2di_flags & EXT2_EXTENTS) != 0)
+		return extent_map(f, file_block, disk_block_p);
 
 	if (file_block < EXT2FS_NDADDR) {
 		/* Direct block. */
@@ -384,17 +541,11 @@ read_sblock(struct open_file *f, struct m_ext2fs *fs)
 	e2fs_sbload((void *)sbbuf, &ext2fs);
 	if (ext2fs.e2fs_magic != E2FS_MAGIC)
 		return EINVAL;
-	/*
-	 * LOCAL FIX: EXT2F_INCOMPAT_SUPP includes EXTENTS, which nothing in
-	 * this file can read, so take it out of what is accepted rather than
-	 * accept the file system and misread it.
-	 */
 	if (ext2fs.e2fs_rev > E2FS_REV1 ||
 	    (ext2fs.e2fs_rev == E2FS_REV1 &&
 	     (ext2fs.e2fs_first_ino != EXT2_FIRSTINO ||
 	     (ext2fs.e2fs_inode_size != 128 && ext2fs.e2fs_inode_size != 256) ||
-	      ext2fs.e2fs_features_incompat &
-	      ~(EXT2F_INCOMPAT_SUPP & ~EXT2F_INCOMPAT_EXTENTS)))) {
+	      ext2fs.e2fs_features_incompat & ~EXT2F_INCOMPAT_SUPP))) {
 		return ENODEV;
 	}
 
