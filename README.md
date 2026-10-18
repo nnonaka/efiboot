@@ -132,12 +132,30 @@ boot: config hd0a:boot.cfg
 the candidate, not necessarily the file that was read.
 
 When there is no menu to show — no `boot.cfg` in any of them, or one with no
-`menu=` entries — `ps-menu` runs: the disks are offered as a numbered menu
-instead of counting down to `netbsd` on a device that may not have one. See
-[ps-menu](doc/support-netbsd.md#ps-menu); it is silent when there is nothing
-to offer, so a netboot or a machine with nothing recognisable on its disks
-behaves as before, and `show-ps-menu=off` (in `boot.cfg`, or as a command)
-turns it off.
+`menu=` entries — `ps-menu` runs instead of counting down to `netbsd` on a
+device that may not have one. See below.
+
+Besides upstream's keys, `boot.cfg` here understands `show-ps-menu={on|off}`.
+
+## Commands this build adds
+
+Three, on top of upstream's. `boot.c`'s command table is a vendored array
+that cannot be extended from outside, so [src/prompt.c](src/prompt.c) is a
+copy of the vendored prompt with a second table consulted first;
+`doc/support-netbsd.md` has the detail.
+
+| | what it does |
+| --- | --- |
+| `lspart` | the partitions this loader can boot from, one line each: device name, label, partition type, and what was found installed there. The device column is what `boot` takes, so a line is something that can be typed. ESPs are left out. |
+| `ps-menu [seconds]` | the same partitions as a numbered menu, less the ones nothing here can boot. `RETURN` or the timeout (default 10 s) takes the first, a digit takes that one, any other key returns to the prompt. With exactly one candidate there is nothing to choose, so it is booted without a list. |
+| `show-ps-menu [{on\|off}]` | whether `ps-menu` runs by itself when there is no menu to show. Default `on`; `off` restores upstream's countdown through `netbsd`, `netbsd.gz`, `onetbsd` and the rest. With no argument it says which it is. Also a `boot.cfg` key. |
+
+The automatic run is silent when there is nothing to offer, so a netboot or a
+machine with nothing recognisable on its disks behaves exactly as before, and
+it returns if the menu is escaped, so the usual auto-boot still follows. What
+each entry boots, and the arguments it cannot know — Linux normally wants a
+`root=`, MINIX a `rootdevname=` — are in
+[ps-menu](doc/support-netbsd.md#ps-menu).
 
 ## Layout
 
