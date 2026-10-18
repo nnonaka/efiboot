@@ -622,8 +622,8 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 #ifdef EFIBOOT_ZFS
 	/*
 	 * Booted from ZFS: tell the kernel which dataset to mount, unless the
-	 * user named one.  (It still needs zfs.ko, which this loader cannot
-	 * preload -- see the README.)
+	 * user named one.  (It still needs zfs.ko; fbsd_modules_load() picks
+	 * it up for a ZFS root, see doc/support-freebsd.md.)
 	 */
 	if (strstr(k->args == NULL ? "" : k->args, "vfs.root.mountfrom=") ==
 	    NULL) {

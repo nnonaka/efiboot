@@ -2,7 +2,7 @@
 #
 #	It is entered the way sys/amd64/amd64/locore.S is, walks the module
 #	metadata the loader built, prints it to COM1 and halts.  See
-#	../../README.md.
+#	../../doc/support-freebsd.md.
 #
 #	make			build kernel.stub (a pre-13 kernel: no
 #				    "kernphys" symbol, so the loader has to
