@@ -147,6 +147,7 @@ src/                     local sources that replace vendored ones
                           EFIBOOT_LINUX: exec_linux.c, linux_tramp.S;
                           either: exec_hook.c, which picks the loader)
 src/bootcfg.c            where boot.cfg is looked for (see above)
+src/lspart.c             the "lspart" command, with src/prompt.c to reach it
 src/include/             headers that shadow vendored ones (lib/libsa/net.h)
 doc/                     what each bootable system needs (support-*.md)
 tests/fbsdstub/          a FreeBSD-like kernel that checks the handoff

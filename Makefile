@@ -119,7 +119,10 @@ PROG_SRCS	+= $(EFIBOOT_SRCS.block)
 
 #	boot.cfg lookup.  src/bootcfg.c is the parsebootconf() that boot.c
 #	calls; rename the vendored one it hands off to.
-PROG_SRCS	+= $(EFIBOOT_SRCS.bootcfg) $(EFIBOOT_SRCS.ext2)
+PROG_SRCS	+= $(EFIBOOT_SRCS.bootcfg)
+
+#	The prompt, and the commands added to it (lspart).
+PROG_SRCS	+= $(EFIBOOT_SRCS.commands) $(EFIBOOT_SRCS.ext2)
 
 #	Booting other systems.  src/exec_hook.c provides exec_netbsd() and
 #	dispatches on what the file turns out to be, so the vendored exec.c is

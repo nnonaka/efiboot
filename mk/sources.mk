@@ -31,7 +31,6 @@ EFIBOOT_SRCS = \
 	$(EFI)/lsext.c \
 	$(EFI)/module.c \
 	$(EFI)/panic.c \
-	$(EFI)/prompt.c \
 	$(EFI)/userconf.c \
 	$(EFI)/efiboot.c \
 	$(EFI)/efichar.c \
@@ -62,6 +61,11 @@ EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
 # Where boot.cfg is looked for: src/bootcfg.c provides parsebootconf(), and
 # the vendored bootmenu.c is built with its own renamed out of the way.
 EFIBOOT_SRCS.bootcfg	= src/bootcfg.c
+
+# The command prompt, plus the commands this packaging adds to it: src/
+# prompt.c is the vendored one with a second command table, see its head
+# comment.
+EFIBOOT_SRCS.commands	= src/prompt.c src/lspart.c
 
 # The block layer: the vendored one plus FreeBSD slices and the MINIX GPT
 # type, which is why it replaces $(EFI)/efiblock.c.  See its head comment.

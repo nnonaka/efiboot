@@ -52,6 +52,9 @@
  *	the partitions of a MINIX live image and of a Linux disk are; without
  *	them they are skipped and whatever is on them cannot be reached.
  *	Marked "MINIX" and "Linux" below.
+ *
+ *	efi_block_foreach_part() is added for the "lspart" command, which
+ *	needs the partition list that is static here.
  */
 
 #define FSTYPENAMES
@@ -64,6 +67,7 @@
 
 #include "efiboot.h"
 #include "efiblock.h"
+#include "lspart.h"
 
 #define	EFI_BLOCK_READAHEAD	(64 * 1024)
 #define	EFI_BLOCK_TIMEOUT	120
@@ -711,6 +715,21 @@ struct efi_block_part *
 efi_block_boot_part(void)
 {
 	return efi_block_booted;
+}
+
+/*
+ * LOCAL: walk every partition that was found.  The device list is static
+ * here, so an iterator is the only way for src/lspart.c to see it.
+ */
+void
+efi_block_foreach_part(efi_block_part_fn fn, void *arg)
+{
+	struct efi_block_dev *bdev;
+	struct efi_block_part *bpart;
+
+	TAILQ_FOREACH(bdev, &efi_block_devs, entries)
+		TAILQ_FOREACH(bpart, &bdev->partitions, entries)
+			fn(bdev, bpart, arg);
 }
 
 int

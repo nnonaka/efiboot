@@ -40,7 +40,47 @@ is where an installation keeps it. See
 `gop`, `load`/`load_mods`/`unload`/`modules`, `ls`, `mem`, `memmap`, `menu`,
 `quit`, `reboot`/`reset`, `rndseed`, `root`, `setup`, `userconf`, `version`,
 `help`, plus `minix` and `multiboot2` when those are built
-([support-minix.md](support-minix.md)).
+([support-minix.md](support-minix.md)), and `lspart`, which this packaging
+adds.
+
+## lspart
+
+What can be booted from, and what is on it:
+
+```
+> lspart
+device label            type            ostype
+hd1a   "EFI system"     efi             EFI
+hd1b   "Minix-root"     minix-mfs       MINIX
+hd1c   "Minix-usr"      minix-mfs       -
+hd1d   "Minix-home"     minix-mfs       -
+hd2a   -                4.2BSD          FreeBSD
+hd3a   "boot"           linux-data      Linux
+hd4a   -                4.2BSD          NetBSD
+```
+
+* **device** — the name `boot` takes, so every line is something that can be
+  typed at the prompt.
+* **label** — the GPT partition name, or the pack name from a BSD disklabel.
+* **type** — what the partitioning says: a short name for the GPT type GUID
+  (the GUID itself when it is not one this loader knows), the file system
+  type of a disklabel partition, or `ISO9660`.
+* **ostype** — what was found on it: `/netbsd`, `/boot/kernel/kernel`,
+  `/boot/minix_default/kernel`, `/bsd`, a Linux kernel or GRUB configuration,
+  or an `\EFI\BOOT\BOOT*.EFI` for an ESP. These are fixed names — a reader
+  in libsa can list a directory to the console but cannot hand the names
+  back, so a `/boot` with only a versioned `vmlinuz-6.18.52-virt` in it says
+  `-`, which is the honest answer.
+
+The partitions listed are the ones the loader enumerated, which are exactly
+the ones `boot` can reach; one whose file system none of the readers
+understands still appears, with `-` for its ostype.
+
+The command lives in [src/lspart.c](../src/lspart.c). `boot.c`'s command
+table is a vendored array that cannot be extended from outside, and
+`docommand()` calls it from the same file as the prompt, so
+[src/prompt.c](../src/prompt.c) is a copy of the vendored prompt with a
+second table consulted first; `help` lists both.
 
 ## Verified
 
