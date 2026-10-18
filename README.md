@@ -247,7 +247,15 @@ which `KERNBASE + addr` is a valid kernel virtual address.
 Boot flags come from the arguments (`-s`, `-v`, `-d`, `-h`, ... become
 `MODINFOMD_HOWTO`), and any `name=value` argument becomes a kernel
 environment variable — efiboot has no variable store of its own, so that is
-how `vfs.root.mountfrom` and friends get in.
+how `vfs.root.mountfrom` and friends get in. `acpi.rsdp` is added
+automatically from the EFI configuration table: an EFI-booted kernel has no
+BIOS area to scan, and without it the kernel panics in the APIC probe
+(`running without device atpic requires a local APIC`).
+
+`MODINFOMD_EFI_FB` describes the firmware's framebuffer so that `vt(4)` has a
+console (`VT(efifb): resolution 1280x800`), and the runtime regions are given
+an identity virtual map with `SetVirtualAddressMap()` after
+`ExitBootServices()`, which is what `efirtc0` needs.
 
 Dispatch avoids touching any vendored file: the command table lives in
 `boot.c`, so instead [src/exec_fbsd_hook.c](src/exec_fbsd_hook.c) provides
@@ -255,16 +263,52 @@ Dispatch avoids touching any vendored file: the command table lives in
 `-Dexec_netbsd=exec_netbsd_efiboot`. The hook sniffs the ELF (FreeBSD OS/ABI
 or a FreeBSD ABI note) and calls either path.
 
-Not implemented: loadable modules (`.ko`), the pre-13 non-relocatable kernel
-layout, `SetVirtualAddressMap` for the EFI runtime (FreeBSD's loader has
-`efi_disable_vmap` for the same situation), and the framebuffer/splash
-metadata. i386 FreeBSD kernels are not supported, hence
-`EFIBOOT_FREEBSD=no` for bootia32 (the build refuses `yes` there).
+Not implemented: loadable modules (`.ko`, so no ZFS root and no preloaded
+entropy), the pre-13 non-relocatable kernel layout, and the splash/font
+metadata. i386 FreeBSD kernels are not supported, hence `EFIBOOT_FREEBSD=no`
+for bootia32 (the build refuses `yes` there).
 
-### Verified
+### Verified with a real kernel
 
-No FreeBSD kernel was available on this machine, so the handoff is checked
-with [tests/fbsdstub/](tests/fbsdstub) — a small ELF64 kernel linked at
+FreeBSD 15.1-RELEASE's GENERIC kernel (`kernel.txz` from
+download.freebsd.org, 29MB unpacked) boots under OVMF in QEMU:
+
+```
+Loading fs0:kernel at 0xffffffff80200000 (phys 0x76a00000)
+Starting FreeBSD at 0xffffffff80389000 (modulep 0x2553000, kernend 0x2555000)
+---<<BOOT>>---
+APIC: Using the MADT enumerator.
+FreeBSD 15.1-RELEASE releng/15.1-n283562-96841ea08dcf GENERIC amd64
+VT(efifb): resolution 1280x800
+Preloaded elf kernel "fs0:kernel" at 0xffffffff82553000.
+CPU: QEMU Virtual CPU version 2.5+ (3494.47-MHz K8-class CPU)
+real memory  = 2146385920 (2046 MB)
+avail memory = 2042540032 (1947 MB)
+MADT: Found CPU APIC ID 0 ACPI ID 0: enabled
+...
+efirtc0: <EFI Realtime Clock>
+efirtc0: registered as a time-of-day clock, resolution 1.000000s
+...
+ada0: <QEMU HARDDISK 2.5+> ATA-7 device
+mountroot>
+```
+
+It gets through ACPI, the APIC and MADT, PCI, AHCI and disk probing and stops
+at `mountroot>` — which is as far as a loader can take it when there is no
+FreeBSD root file system on the disk. Everything that depends on the handoff
+works: the metadata blob (`Preloaded elf kernel ... at 0xffffffff82553000`),
+the EFI memory map (`real memory 2046 MB`, matching the firmware's map), the
+ACPI RSDP, the framebuffer, the EFI runtime, and the kernel environment.
+
+Two things only a real kernel could show up, both now fixed: without
+`acpi.rsdp` in the environment the kernel panicked in the APIC probe, and
+without `SetVirtualAddressMap()` it reported "EFI runtime services table has
+an invalid pointer" and lost `efirtc`.
+
+### Verified with a stub
+
+The metadata itself is also checked by
+[tests/fbsdstub/](tests/fbsdstub) — a small ELF64 kernel linked at
 `KERNBASE+2MiB`, marked with the FreeBSD OS/ABI and a FreeBSD note, entered
 exactly the way `locore.S` is. It walks the metadata blob, prints it to COM1
 and checks the invariants the real kernel depends on:
@@ -309,11 +353,6 @@ argument, symbols present, the firmware handle non-zero and a 135 entry EFI
 memory map. The same stub also boots over the firmware's TFTP
 (`boot net0:fbsd`), and detection by ELF note alone (OS/ABI left as System V)
 works too.
-
-What this does *not* prove is that a real FreeBSD kernel reaches multi-user:
-every field the stub can check is right, but only a real kernel exercises
-them. If you want that, point me at a FreeBSD kernel (or say the word and I
-will fetch one) and I will run it.
 
 Regression checked in the same round: a MINIX/multiboot2 kernel still boots
 through the hook (`EIP=0x00400001` at its entry point), and bootia32,

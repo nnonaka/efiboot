@@ -36,6 +36,9 @@
 #include <lib/libsa/loadfile.h>
 
 #include "x86/efibootx86.h"
+#ifdef EFIBOOT_ACPI
+#include "efiacpi.h"
+#endif
 #include "efifreebsd.h"
 
 #ifndef EFIBOOT_X86
@@ -63,6 +66,7 @@
 
 /* sys/x86/include/metadata.h */
 #define MODINFOMD_EFI_MAP	0x1004
+#define MODINFOMD_EFI_FB	0x1005
 #define MODINFOMD_MODULEP	0x1006
 #define MODINFOMD_EFI_ARCH	0x1008
 
@@ -92,6 +96,18 @@
 #define PAGE_MASK4K		(EFI_PAGE_SIZE - 1)
 #define MD_ALIGN(x)		(((x) + PAGE_MASK4K) & ~(uint64_t)PAGE_MASK4K)
 #define MOD_ALIGN(x)		(((x) + 7) & ~(uint64_t)7)
+
+struct fbsd_efi_fb {			/* struct efi_fb */
+	uint64_t	fb_addr;
+	uint64_t	fb_size;
+	uint32_t	fb_height;
+	uint32_t	fb_width;
+	uint32_t	fb_stride;
+	uint32_t	fb_mask_red;
+	uint32_t	fb_mask_green;
+	uint32_t	fb_mask_blue;
+	uint32_t	fb_mask_reserved;
+};
 
 struct fbsd_efi_map_header {		/* struct efi_map_header */
 	uint64_t	memory_size;
@@ -371,6 +387,91 @@ out:
 }
 
 /*
+ * Hand the firmware an identity virtual map for its runtime regions, the way
+ * loader.efi's efi_do_vmap() does.  Without it the kernel reports "EFI
+ * runtime services table has an invalid pointer" and efirt(4) stays
+ * unavailable.  Called after ExitBootServices(), so the scratch buffer has to
+ * be allocated beforehand.
+ */
+static void
+fbsd_vmap(EFI_MEMORY_DESCRIPTOR *memmap, UINTN mapsz, UINTN descsize,
+    UINT32 descver, void *vmap)
+{
+	EFI_MEMORY_DESCRIPTOR *desc, *viter;
+	UINTN i, ndesc;
+	int nset;
+
+	if (vmap == NULL)
+		return;
+
+	ndesc = mapsz / descsize;
+	viter = vmap;
+	nset = 0;
+	for (i = 0, desc = memmap; i < ndesc;
+	    i++, desc = NextMemoryDescriptor(desc, descsize)) {
+		if ((desc->Attribute & EFI_MEMORY_RUNTIME) == 0)
+			continue;
+		desc->VirtualStart = desc->PhysicalStart;
+		memcpy(viter, desc, descsize);
+		viter = NextMemoryDescriptor(viter, descsize);
+		nset++;
+	}
+	if (nset == 0)
+		return;
+
+	(void)uefi_call_wrapper(RT->SetVirtualAddressMap, 4, nset * descsize,
+	    descsize, descver, vmap);
+}
+
+/*
+ * Describe the framebuffer the firmware set up, so that vt(4) has a console
+ * on a machine with no serial port.  Same fields bi_load_efi_data() fills in.
+ */
+static bool
+fbsd_efi_fb(struct fbsd_efi_fb *fb)
+{
+	EFI_GRAPHICS_OUTPUT_PROTOCOL *gop;
+	EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
+
+	gop = efi_gop_found();
+	if (gop == NULL || gop->Mode == NULL || gop->Mode->Info == NULL)
+		return false;
+	info = gop->Mode->Info;
+
+	memset(fb, 0, sizeof(*fb));
+	fb->fb_addr = gop->Mode->FrameBufferBase;
+	fb->fb_size = gop->Mode->FrameBufferSize;
+	fb->fb_height = info->VerticalResolution;
+	fb->fb_width = info->HorizontalResolution;
+	fb->fb_stride = info->PixelsPerScanLine;
+
+	switch (info->PixelFormat) {
+	case PixelRedGreenBlueReserved8BitPerColor:
+		fb->fb_mask_red = 0x000000ff;
+		fb->fb_mask_green = 0x0000ff00;
+		fb->fb_mask_blue = 0x00ff0000;
+		fb->fb_mask_reserved = 0xff000000;
+		break;
+	case PixelBlueGreenRedReserved8BitPerColor:
+		fb->fb_mask_red = 0x00ff0000;
+		fb->fb_mask_green = 0x0000ff00;
+		fb->fb_mask_blue = 0x000000ff;
+		fb->fb_mask_reserved = 0xff000000;
+		break;
+	case PixelBitMask:
+		fb->fb_mask_red = info->PixelInformation.RedMask;
+		fb->fb_mask_green = info->PixelInformation.GreenMask;
+		fb->fb_mask_blue = info->PixelInformation.BlueMask;
+		fb->fb_mask_reserved = info->PixelInformation.ReservedMask;
+		break;
+	default:
+		return false;		/* PixelBltOnly: no linear buffer */
+	}
+
+	return fb->fb_addr != 0;
+}
+
+/*
  * The kernel environment: "name=value\0" ..., terminated by an empty string.
  * efiboot has no variable store of its own, so take the environment from the
  * kernel arguments: every "name=value" word becomes a kenv entry, the rest
@@ -386,6 +487,26 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 	size_t len;
 
 	out = fbsd_phys(k, addr);
+
+#ifdef EFIBOOT_ACPI
+	/*
+	 * Where the ACPI tables are.  A FreeBSD kernel booted by EFI has no
+	 * BIOS area to scan, so without this it panics in the APIC probe;
+	 * loader.efi passes the same variable.
+	 */
+	if (efi_acpi_root() != NULL && strstr(k->args == NULL ? "" : k->args,
+	    "acpi.rsdp=") == NULL) {
+		static const char fmt[] = "acpi.rsdp=0x";
+		uint64_t rsdp = (uint64_t)(uintptr_t)efi_acpi_root();
+		int i;
+
+		memcpy(out, fmt, sizeof(fmt) - 1);
+		out += sizeof(fmt) - 1;
+		for (i = 60; i >= 0; i -= 4)
+			*out++ = "0123456789abcdef"[(rsdp >> i) & 0xf];
+		*out++ = '\0';
+	}
+#endif
 
 	for (p = k->args == NULL ? "" : k->args; *p != '\0'; ) {
 		while (*p == ' ' || *p == '\t')
@@ -479,6 +600,7 @@ int
 exec_freebsd(const char *fname, const char *args)
 {
 	struct fbsd_kernel k;
+	struct fbsd_efi_fb efifb;
 	struct fbsd_efi_map_header *efihdr;
 	EFI_MEMORY_DESCRIPTOR *memmap;
 	EFI_PHYSICAL_ADDRESS addr;
@@ -488,7 +610,7 @@ exec_freebsd(const char *fname, const char *args)
 	UINT32 descver;
 	uint64_t *pt4, *pt3_l, *pt3_u, *pt2_l, *pt2_u;
 	uint64_t ptphys, modulep, kernend, fwhandle, envp, blobsz;
-	void *tramp;
+	void *tramp, *vmap;
 	size_t i;
 	int fd, error;
 
@@ -637,12 +759,15 @@ exec_freebsd(const char *fname, const char *args)
 	fbsd_md_add(&k, MODINFOMD_MODULEP, sizeof(k.modulep), &k.modulep);
 	fbsd_md_add(&k, MODINFOMD_FW_HANDLE, sizeof(fwhandle), &fwhandle);
 	fbsd_md_add(&k, MODINFOMD_EFI_ARCH, sizeof("amd64"), "amd64");
+	if (fbsd_efi_fb(&efifb))
+		fbsd_md_add(&k, MODINFOMD_EFI_FB, sizeof(efifb), &efifb);
 
 	memmap = efi_memory_get_map(&nentries, &mapkey, &descsize, &descver,
 	    false);
 	mapsz = nentries * descsize;
 	efihdr = alloc(EFISZ + mapsz);
-	if (efihdr == NULL)
+	vmap = alloc(mapsz);
+	if (efihdr == NULL || vmap == NULL)
 		return ENOMEM;
 	fbsd_md_add(&k, MODINFOMD_EFI_MAP, EFISZ + mapsz, efihdr);
 
@@ -674,6 +799,8 @@ exec_freebsd(const char *fname, const char *args)
 		if (EFI_ERROR(status))
 			panic("ExitBootServices failed");
 	}
+
+	fbsd_vmap(memmap, mapsz, descsize, descver, vmap);
 
 	efihdr->memory_size = mapsz;
 	efihdr->descriptor_size = descsize;
