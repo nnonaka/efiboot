@@ -155,13 +155,14 @@ rather than replaced.
 | `gpt-writeback [{on\|off}]` | whether booting a `bootonce` partition writes the GPT back the way `gptboot` does. Default `on`; `off` leaves every disk untouched. The only thing here that writes to a disk — see [the write-back](doc/support-freebsd.md#the-write-back-which-is-what-makes-bootonce-mean-once). Also a `boot.cfg` key. |
 | `version` (and `ver`) | upstream's output, then what this binary was built from and with — see below. |
 
-What the four added lines of `version` say ([src/buildinfo.c](src/buildinfo.c)):
+What the five added lines of `version` say ([src/buildinfo.c](src/buildinfo.c)):
 
 ```
 Base            : NetBSD efiboot 2.16
 Options         : acpi multiboot2 freebsd linux zfs, timeout 5
 File systems    : ffsv1 ffsv2 msdos cd9660 ext2 minixfs3 zfs
 Compiler        : gcc 13.3.0
+GPT write-back  : on
 ```
 
 `Base` is upstream's own version number, read out of the vendored
@@ -172,7 +173,10 @@ one of them is a compile-time choice, two `bootx64.efi` files can differ in
 which systems they boot with nothing else to tell them apart. `File systems`
 mirrors `file_system[]` in [src/conf.c](src/conf.c) — `struct fs_ops` has no
 name in it, so that list cannot be read off at run time and a file system
-added there has to be added to `src/buildinfo.c` too.
+added there has to be added to `src/buildinfo.c` too. `GPT write-back` is
+the odd one out, state rather than a build fact: it says whether this loader
+will write to a disk, which `boot.cfg` or the prompt may have turned off
+since it started.
 
 The automatic run is silent when there is nothing to offer, so a netboot or a
 machine with nothing recognisable on its disks behaves exactly as before, and

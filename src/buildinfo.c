@@ -10,9 +10,10 @@
  *	Options         : acpi multiboot2 freebsd linux zfs, timeout 5
  *	File systems    : ffsv1 ffsv2 msdos cd9660 ext2 minixfs3 zfs
  *	Compiler        : gcc 12.2.0
+ *	GPT write-back  : on
  *
  * Everything above "Base" is boot.c's command_version(), called from here:
- * this is upstream's command plus four lines, not a replacement for it.  The
+ * this is upstream's command plus five lines, not a replacement for it.  The
  * command table in boot.c is a vendored array that cannot be extended from
  * outside, so src/prompt.c has a table of its own that is consulted first,
  * and "version" and "ver" in it shadow the vendored entries.
@@ -111,4 +112,13 @@ command_versionbuild(char *arg)
 	printlist("File systems", filesystems, __arraycount(filesystems));
 	printf("\n");
 	command_printtab("Compiler", "%s\n", EFIBOOT_CC);
+
+	/*
+	 * The one line here that is state rather than a build fact: it starts
+	 * out "on" and boot.cfg or the prompt can have turned it off, and
+	 * whether this loader will write to a disk is worth being able to ask
+	 * about.  src/gptwrite.c.
+	 */
+	command_printtab("GPT write-back", "%s\n",
+	    gpt_writeback_enabled() ? "on" : "off");
 }
