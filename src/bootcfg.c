@@ -71,6 +71,9 @@
 #include "bootmenu.h"				/* parsebootconf() */
 #include "lspart.h"				/* psmenu_auto() */
 #include "kenv.h"
+#ifdef EFIBOOT_ZFS
+#include "zfs/efizfs.h"
+#endif
 #include "module.h"
 #ifdef EFIBOOT_FDT
 #include "overlay.h"
@@ -255,6 +258,10 @@ efiboot_cfg_command(const char *key, char *value)
 		command_showpsmenu(value);
 	} else if (strcmp(key, "gpt-writeback") == 0) {
 		command_gptwriteback(value);
+#ifdef EFIBOOT_ZFS
+	} else if (strcmp(key, "zfs-writeback") == 0) {
+		command_zfswriteback(value);
+#endif
 	} else if (strncmp(key, "kenv.", 5) == 0) {
 		/*
 		 * A FreeBSD kernel tunable, the file's own spelling of

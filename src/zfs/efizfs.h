@@ -25,12 +25,19 @@ FS_DEF(efi_zfs_fs);
 void	command_lszfs(char *);		/* src/zfs/zfscmd.c */
 void	command_bootenv(char *);
 bool	zfsbe_menu_default(char *, size_t);
+void	zfsbe_boot_taken(const char *);
 
 int	efi_zfs_dataset_foreach(const char *, void (*)(const char *, void *),
 	    void *);
 void	efi_zfs_pool_foreach(void (*)(const char *, void *), void *);
 int	efi_zfs_bootfs(const char *, char *, size_t);
 int	efi_zfs_bootonce(const char *, char *, size_t);
+int	efi_zfs_bootonce_set(const char *, const char *);
+int	efi_zfs_bootonce_take(const char *, char *, size_t);
+void	efi_zfs_bootenv_reload(void);
+bool	efi_zfs_writeback_enabled(void);
+void	command_zfswriteback(char *);
+void	command_reloadbe(char *);
 
 extern struct fs_ops zfs_fs_ops;
 

@@ -169,6 +169,7 @@ psmenu_bootcmd(const struct psmenu_entry *e, char *buf, size_t buflen)
 			return true;
 		}
 #endif
+
 		snprintf(buf, buflen, "%s:/boot/kernel/kernel", e->dev);
 		return true;
 	}
@@ -226,6 +227,12 @@ psmenu_boot(const struct psmenu_entry *e)
 		command_multiboot2(cmd);
 		return;
 	}
+#endif
+
+#ifdef EFIBOOT_ZFS
+	/* A ZFS bootonce is taken here, as the GPT one is in psmenu_writeback(). */
+	if (strcmp(e->dev, "zfs") == 0)
+		zfsbe_boot_taken(e->label);
 #endif
 
 	printf("ps-menu: boot %s\n", cmd);

@@ -37,6 +37,8 @@ void	command_boot(char *);		/* boot.c */
 
 #define ZFSBE_ROOT	"ROOT"		/* where boot environments live */
 
+static bool	zfsbe_pool(char *, size_t);
+
 static void
 zfscmd_print(const char *name, void *arg __unused)
 {
@@ -138,6 +140,28 @@ zfsbe_default(const char *pool, char *buf, size_t buflen)
 }
 
 /*
+ * About to boot this environment: if it is the one a bootonce names, take
+ * the bootonce -- read it and clear it, in one write to the pool's label.
+ * FreeBSD's loader does this at startup; here it waits until a boot is
+ * actually happening, as the GPT write-back does, so that looking at a menu
+ * and walking away changes nothing.
+ */
+void
+zfsbe_boot_taken(const char *be)
+{
+	char pool[ZFSBE_MAXNAME], once[ZFSBE_MAXNAME];
+
+	if (!efi_zfs_writeback_enabled() || !zfsbe_pool(pool, sizeof(pool)))
+		return;
+	if (efi_zfs_bootonce(pool, once, sizeof(once)) != 0 ||
+	    strcmp(once, be) != 0)
+		return;
+
+	if (efi_zfs_bootonce_take(pool, once, sizeof(once)) == 0)
+		printf("bootenv: %s: bootonce taken\n", be);
+}
+
+/*
  * Which pool a bare name, or the menu, is about: the one this loader came
  * from if it did, else the only one there is.  efi_zfs_rootfs() is set when
  * a "zfs:" path has been opened, which at menu time has not happened yet,
@@ -184,7 +208,26 @@ zfsbe_pool(char *buf, size_t buflen)
 }
 
 /*
- * bootenv [<name>|<pool>/ROOT/<name>] -- list them, or boot one.  A bare
+ * reloadbe [<pool>] -- forget what was read from the pool's bootenv, so
+ * that the next question goes to the disk.  FreeBSD's command re-reads the
+ * boot environments after something changed them.
+ */
+void
+command_reloadbe(char *arg __unused)
+{
+
+	if (!efi_zfs_available()) {
+		printf("reloadbe: no ZFS pools\n");
+		return;
+	}
+
+	efi_zfs_bootenv_reload();
+	printf("reloadbe: boot environments will be read again\n");
+}
+
+/*
+ * bootenv [-o] [<name>|<pool>/ROOT/<name>] -- list them, boot one, or set
+ * the bootonce.  A bare
  * name is taken in the pool this loader came from, as "boot" takes a bare
  * path on the default device.
  */
@@ -192,10 +235,17 @@ void
 command_bootenv(char *arg)
 {
 	char be[ZFSBE_MAXNAME], cmd[PATH_MAX], pool[ZFSBE_MAXNAME];
-	int n = 0;
+	bool once = false;
+	int n = 0, rv;
 
 	while (*arg == ' ' || *arg == '\t')
 		arg++;
+	if (strncmp(arg, "-o", 2) == 0) {
+		once = true;
+		arg += 2;
+		while (*arg == ' ' || *arg == '\t')
+			arg++;
+	}
 
 	if (!efi_zfs_available()) {
 		printf("bootenv: no ZFS pools\n");
@@ -222,6 +272,29 @@ command_bootenv(char *arg)
 		    "one\n", arg);
 		return;
 	}
+
+	/*
+	 * -o writes the bootonce and stops: the next boot takes it and
+	 * clears it, which is what "once" means.  zfsbootcfg(8) does this
+	 * from a running system.
+	 */
+	if (once) {
+		if (pool[0] == '\0') {
+			printf("bootenv: name the pool too\n");
+			return;
+		}
+		rv = efi_zfs_bootonce_set(pool, be);
+		if (rv == EROFS)
+			printf("bootenv: zfs-writeback is off\n");
+		else if (rv != 0)
+			printf("bootenv: %s: cannot set bootonce: %s\n", be,
+			    strerror(rv));
+		else
+			printf("bootenv: %s will be booted once\n", be);
+		return;
+	}
+
+	zfsbe_boot_taken(be);
 
 	snprintf(cmd, sizeof(cmd), "zfs:%s:/boot/kernel/kernel", be);
 	printf("bootenv: boot %s\n", cmd);

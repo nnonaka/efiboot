@@ -126,11 +126,98 @@ efizfs_phys_read(vdev_t *vdev __unused, void *priv, off_t offset, void *buf,
 	return EFI_ERROR(status) ? EIO : 0;
 }
 
+/*
+ * Writing, which this loader does for one thing only: the pool's bootenv
+ * nvlist, where a "bootonce" lives.  vdev_write_bootenv() in the vendored
+ * reader lands here through vdev_label_write(), and it writes the label's
+ * boot-environment block and nothing else -- not data, not metadata, not a
+ * transaction group.  "zfs-writeback off" turns it off.
+ *
+ * The device is the same one the read path uses (the private pointer is the
+ * block device), and the alignment rules are the same as src/gptwrite.c's.
+ */
+static bool	efizfs_writeback = true;		/* zfs-writeback */
+
 static int
-efizfs_phys_write(vdev_t *vdev __unused, off_t offset __unused,
-    void *buf __unused, size_t bytes __unused)
+efizfs_phys_write(vdev_t *vdev __unused, off_t offset, void *buf,
+    size_t bytes)
 {
-	return EROFS;
+	struct efizfs_vdev *dev = vdev->v_priv;
+	EFI_BLOCK_IO *bio;
+	EFI_STATUS status;
+	void *abuf, *aligned;
+	size_t alloc;
+
+	if (!efizfs_writeback)
+		return EROFS;
+	if (dev == NULL || dev->bio == NULL)
+		return ENXIO;
+
+	bio = dev->bio;
+	if (bio->Media->ReadOnly)
+		return EROFS;
+	if ((offset % bio->Media->BlockSize) != 0 ||
+	    (bytes % bio->Media->BlockSize) != 0)
+		return EINVAL;
+
+	if (dev->dio != NULL) {
+		status = uefi_call_wrapper(dev->dio->WriteDisk, 5, dev->dio,
+		    bio->Media->MediaId, offset, bytes, buf);
+		return EFI_ERROR(status) ? EIO : 0;
+	}
+
+	alloc = bytes;
+	if (bio->Media->IoAlign > 1)
+		alloc += bio->Media->IoAlign;
+	abuf = AllocatePool(alloc);
+	if (abuf == NULL)
+		return ENOMEM;
+	aligned = bio->Media->IoAlign > 1 ?
+	    (void *)roundup2((intptr_t)abuf, bio->Media->IoAlign) : abuf;
+	memcpy(aligned, buf, bytes);
+
+	status = uefi_call_wrapper(bio->WriteBlocks, 5, bio,
+	    bio->Media->MediaId, offset / bio->Media->BlockSize, bytes,
+	    aligned);
+	if (!EFI_ERROR(status) && bio->FlushBlocks != NULL)
+		(void)uefi_call_wrapper(bio->FlushBlocks, 1, bio);
+
+	FreePool(abuf);
+
+	return EFI_ERROR(status) ? EIO : 0;
+}
+
+bool
+efi_zfs_writeback_enabled(void)
+{
+
+	return efizfs_writeback;
+}
+
+/*
+ * zfs-writeback {on|off}, as a command or an efiboot.cfg line.
+ */
+void
+command_zfswriteback(char *arg)
+{
+
+	while (*arg == ' ' || *arg == '\t')
+		arg++;
+
+	if (strcmp(arg, "on") == 0 || strcmp(arg, "yes") == 0 ||
+	    strcmp(arg, "1") == 0)
+		efizfs_writeback = true;
+	else if (strcmp(arg, "off") == 0 || strcmp(arg, "no") == 0 ||
+	    strcmp(arg, "0") == 0)
+		efizfs_writeback = false;
+	else if (*arg != '\0') {
+		printf("zfs-writeback: %s: want on or off\n", arg);
+		return;
+	}
+
+	if (*arg == '\0')
+		printf("zfs-writeback is %s\n",
+		    efizfs_writeback ? "on" : "off");
 }
 
 /*
@@ -776,4 +863,77 @@ efi_zfs_bootonce(const char *pool, char *buf, size_t buflen)
 	}
 
 	return ENOENT;
+}
+
+/*
+ * Set a bootonce, as zfsbootcfg(8) does from a running system: the pool's
+ * bootenv nvlist gains a "bootonce" naming a dataset, and the next boot
+ * takes it.  FreeBSD's loader can write the same nvlist through its
+ * "nvstore" commands.
+ */
+int
+efi_zfs_bootonce_set(const char *pool, const char *dataset)
+{
+	nvlist_t *benv;
+	spa_t *spa;
+	uint64_t objnum;
+	int rv;
+
+	if (!efizfs_writeback)
+		return EROFS;
+
+	rv = efizfs_parse_dataset(pool, &spa, &objnum);
+	if (rv != 0)
+		return rv;
+
+	if (zfs_get_bootenv_spa(spa, &benv) != 0 || benv == NULL) {
+		benv = nvlist_create(NV_UNIQUE_NAME);
+		if (benv == NULL)
+			return ENOMEM;
+	}
+
+	(void)nvlist_remove(benv, OS_BOOTONCE, DATA_TYPE_STRING);
+	rv = nvlist_add_string(benv, OS_BOOTONCE, dataset);
+	if (rv != 0)
+		return rv;
+
+	return zfs_set_bootenv_spa(spa, benv);
+}
+
+/*
+ * Take the bootonce: hand back what it names and remove it from the pool,
+ * which is what makes it happen once.  zfs_get_bootonce_spa() does both --
+ * FreeBSD's loader calls it at startup, this loader when it is about to
+ * boot, the same moment the GPT write-back happens (src/gptwrite.c).
+ */
+int
+efi_zfs_bootonce_take(const char *pool, char *buf, size_t buflen)
+{
+	spa_t *spa;
+	uint64_t objnum;
+	int rv;
+
+	rv = efizfs_parse_dataset(pool, &spa, &objnum);
+	if (rv != 0)
+		return rv;
+
+	if (!efizfs_writeback) {
+		/* Read it without consuming: the write is turned off. */
+		return efi_zfs_bootonce(pool, buf, buflen);
+	}
+
+	return zfs_get_bootonce_spa(spa, OS_BOOTONCE, buf, buflen);
+}
+
+/*
+ * Forget what was read about a pool, so that the next question goes to the
+ * disk: FreeBSD's "reloadbe".
+ */
+void
+efi_zfs_bootenv_reload(void)
+{
+	spa_t *spa;
+
+	STAILQ_FOREACH(spa, &zfs_pools, spa_link)
+		spa->spa_bootenv = NULL;
 }

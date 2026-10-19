@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.5 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.6 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -65,3 +65,11 @@ src/, the systems it can boot -- and not the upstream loader.
 	on an amd64 loader.efi does nothing.  What is matched is loaded at
 	the next boot rather than at once, since a module needs a kernel's
 	staging area to go into.
+1.6:	ZFS boot environments finished: a bootonce is taken when the
+	environment it names is booted -- read and removed in one write to
+	the pool's label, which is what makes it happen once -- and
+	"bootenv -o" sets one, as zfsbootcfg(8) does from a running system.
+	The write is the vendored reader's own vdev_write_bootenv(), which
+	touches the label's boot-environment block and nothing else; what
+	this tree adds is the device write under it, where EROFS used to be.
+	"zfs-writeback off" puts that back.  Also "reloadbe".

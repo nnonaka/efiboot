@@ -643,7 +643,8 @@ command does — the `$MOS`/`$FREE`/`$ORIGIN` entries are ZFS's own objects,
 and their loader prints them too. `bootenv` lists the environments with the
 `bootfs` and `bootonce` ones marked, and `bootenv <name>` boots one; a bare
 name is taken in the pool this loader came from, or in the only pool there
-is.
+is. `reloadbe` forgets what was read from the pool, so the next question
+goes to the disk.
 
 A pool also appears in `ps-menu`, which otherwise could not see it —
 nothing opens `hd0p4:/boot/kernel/kernel` on a `freebsd-zfs` partition, so
@@ -657,12 +658,46 @@ ps-menu: boot zfs:zroot/ROOT/default:/boot/kernel/kernel
 The entry is the environment the pool would boot: `bootonce` if there is
 one, else `bootfs` — the order FreeBSD takes them in.
 
-**`bootonce` here means "offered first", not "offered once."** FreeBSD
-consumes it by rewriting the pool's bootenv nvlist; this loader writes
-nothing to a pool (`efizfs_phys_write()` returns `EROFS`), so the bit stays
-until the system itself clears it. That is the same shape as the GPT
-`bootonce` before the write-back was added, and the two are not comparable:
-a GPT entry is 128 bytes with two CRCs, a ZFS label is a transaction.
+#### bootonce means once
+
+A `bootonce` is taken when the environment it names is booted — read and
+removed in one write to the pool's label, which is what makes it happen
+once:
+
+```
+> bootenv -o zroot/ROOT/13.2-RELEASE	set it, as zfsbootcfg(8) does
+bootenv: zroot/ROOT/13.2-RELEASE will be booted once
+> bootenv
+   zroot/ROOT/default                     <- bootfs
+   zroot/ROOT/13.2-RELEASE                <- bootonce
+```
+
+and on the next boot of that environment:
+
+```
+bootenv: zroot/ROOT/13.2-RELEASE: bootonce taken
+```
+
+after which the pool names only its `bootfs` again, so a boot environment
+that does not come up is not tried for ever.
+
+The write is the vendored reader's own: `vdev_write_bootenv()` through
+`vdev_label_write()`, which writes the label's boot-environment block and
+nothing else — not data, not metadata, not a transaction group. What this
+tree adds is the device write underneath it, which used to return `EROFS`.
+`zfs-writeback off` (a command, or an `efiboot.cfg` line) puts it back:
+then `bootenv -o` refuses and a `bootonce` is read without being taken.
+
+Two differences from FreeBSD, both deliberate:
+
+* their loader takes the bootonce at startup, while probing the pool. This
+  one waits until the environment is actually being booted, so that looking
+  at a menu and walking away changes nothing — the same rule the GPT
+  write-back follows;
+* `bootenv -o` has no equivalent in their loader, which expects
+  zfsbootcfg(8) to have set it from the running system. It is here because
+  the loader can already write that nvlist, and because it is the only way
+  to try the mechanism without a running FreeBSD.
 
 ### Verified
 

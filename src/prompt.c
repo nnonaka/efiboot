@@ -160,7 +160,9 @@ static const struct boot_command local_commands[] = {
 	{ "show",	command_show,		"show [<name>]" },
 #ifdef EFIBOOT_ZFS
 	{ "lszfs",	command_lszfs,		"lszfs [<pool>[/<dataset>]]" },
-	{ "bootenv",	command_bootenv,	"bootenv [<name>]" },
+	{ "bootenv",	command_bootenv,	"bootenv [-o] [<name>]" },
+	{ "reloadbe",	command_reloadbe,	"reloadbe" },
+	{ "zfs-writeback", command_zfswriteback, "zfs-writeback [{on|off}]" },
 #endif
 #if defined(EFIBOOT_FREEBSD) && defined(EFIBOOT_FDT)
 	{ "pnpautoload", command_pnpautoload,	"pnpautoload [-v] [<bus>]" },
