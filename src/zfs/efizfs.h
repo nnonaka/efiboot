@@ -8,6 +8,7 @@
 void		efi_zfs_probe(void);
 void		efi_zfs_show(void);
 bool		efi_zfs_found(void);
+bool		efi_zfs_available(void);
 const char	*efi_zfs_rootfs(void);
 
 /* "zfs" device switch entry. */
@@ -18,6 +19,18 @@ int	efi_zfs_dev_strategy(void *, int, daddr_t, size_t, void *, size_t *);
 
 /* File system, declared the way libsa wants it (see src/efinet_pxe.h). */
 FS_DEF(efi_zfs_fs);
+
+#define ZFSBE_MAXNAME	256	/* pool/ROOT/name, with room to spare */
+
+void	command_lszfs(char *);		/* src/zfs/zfscmd.c */
+void	command_bootenv(char *);
+bool	zfsbe_menu_default(char *, size_t);
+
+int	efi_zfs_dataset_foreach(const char *, void (*)(const char *, void *),
+	    void *);
+void	efi_zfs_pool_foreach(void (*)(const char *, void *), void *);
+int	efi_zfs_bootfs(const char *, char *, size_t);
+int	efi_zfs_bootonce(const char *, char *, size_t);
 
 extern struct fs_ops zfs_fs_ops;
 

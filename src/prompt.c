@@ -54,6 +54,9 @@
 #include "efiboot.h"
 #include "lspart.h"
 #include "kenv.h"
+#ifdef EFIBOOT_ZFS
+#include "zfs/efizfs.h"
+#endif
 
 #include <lib/libsa/net.h>
 #include <sys/syslimits.h>
@@ -152,6 +155,10 @@ static const struct boot_command local_commands[] = {
 	{ "set",	command_set,		"set <name>=<value>" },
 	{ "unset",	command_unset,		"unset <name>" },
 	{ "show",	command_show,		"show [<name>]" },
+#ifdef EFIBOOT_ZFS
+	{ "lszfs",	command_lszfs,		"lszfs [<pool>[/<dataset>]]" },
+	{ "bootenv",	command_bootenv,	"bootenv [<name>]" },
+#endif
 #ifdef EFIBOOT_LUA
 	{ "lua",	command_lua,		"lua [-e <chunk>|<file>]" },
 #endif

@@ -514,6 +514,59 @@ Not supported: writing, `checksum=skein`, `checksum=blake3` and
 blake3 would have meant vendoring two more crypto implementations, zstd a
 dozen more files), fat-ZAP directory listings, and boot environments.
 
+### Boot environments
+
+A boot environment is a dataset under `<pool>/ROOT` holding a whole system,
+which is how FreeBSD does upgrades and rollbacks. The pool's `bootfs`
+property names the one to boot, and a `bootonce` in the pool's bootenv
+names one to try next. Both are read:
+
+```
+> lszfs
+zroot
+> lszfs zroot
+$MOS
+$FREE
+$ORIGIN
+ROOT
+home
+tmp
+usr
+var
+> lszfs zroot/ROOT
+default
+> bootenv
+   zroot/ROOT/default                        <- bootfs
+> bootenv 13.2-RELEASE
+bootenv: boot zfs:zroot/ROOT/13.2-RELEASE:/boot/kernel/kernel
+```
+
+`lszfs` lists the pools, or what is under one of them, exactly as FreeBSD's
+command does — the `$MOS`/`$FREE`/`$ORIGIN` entries are ZFS's own objects,
+and their loader prints them too. `bootenv` lists the environments with the
+`bootfs` and `bootonce` ones marked, and `bootenv <name>` boots one; a bare
+name is taken in the pool this loader came from, or in the only pool there
+is.
+
+A pool also appears in `ps-menu`, which otherwise could not see it —
+nothing opens `hd0p4:/boot/kernel/kernel` on a `freebsd-zfs` partition, so
+before this a machine that boots ZFS had nothing in the menu at all:
+
+```
+ps-menu: zfs (FreeBSD)
+ps-menu: boot zfs:zroot/ROOT/default:/boot/kernel/kernel
+```
+
+The entry is the environment the pool would boot: `bootonce` if there is
+one, else `bootfs` — the order FreeBSD takes them in.
+
+**`bootonce` here means "offered first", not "offered once."** FreeBSD
+consumes it by rewriting the pool's bootenv nvlist; this loader writes
+nothing to a pool (`efizfs_phys_write()` returns `EROFS`), so the bit stays
+until the system itself clears it. That is the same shape as the GPT
+`bootonce` before the write-back was added, and the two are not comparable:
+a GPT entry is 128 bytes with two CRCs, a ZFS label is a transaction.
+
 ### Verified
 
 Against FreeBSD 15.1-RELEASE's own ZFS VM image

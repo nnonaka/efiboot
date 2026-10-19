@@ -43,6 +43,7 @@ hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  bootme
 | `lspart` | the partitions this loader can boot from: device name, label, partition type, the system found on it, and the GPT boot attributes |
 | `ps-menu [seconds]` | the same as a numbered menu, with the default taken from those attributes by FreeBSD `gptboot`'s rule. It also runs by itself when there is no menu to show, instead of counting down to `netbsd` on a disk that may not have one |
 | `show-ps-menu`, `gpt-writeback` | `{on\|off}`, and `efiboot.cfg` keys. The second decides whether booting a `bootonce` partition writes the GPT back — the only disk write in this tree |
+| `lszfs`, `bootenv` | ZFS pools and datasets, and the boot environments under `<pool>/ROOT` — the one `bootfs` names is the default, and a pool shows up in `ps-menu` |
 | `set`, `unset`, `show` | the FreeBSD kernel environment — what `loader.conf` sets, readable and changeable before the boot |
 | `version` | upstream's, plus what this binary was built from and with |
 | `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes`. With it, a `/boot/lua/loader.lua` draws the menu, the way FreeBSD's does |
@@ -53,10 +54,10 @@ with:
 
 ```
 >> NetBSD/amd64 EFI Boot (x64)
->> Revision 1.1 (Mon Oct 19 06:24:23 UTC 2026)
+>> Revision 1.2 (Mon Oct 19 08:02:03 UTC 2026)
 
 > version
-Version         : 1.1 (Mon Oct 19 06:24:23 UTC 2026) (11.0)
+Version         : 1.2 (Mon Oct 19 08:02:03 UTC 2026) (11.0)
 EFI             : 2.70
 Firmware        : Ubuntu distribution of EDK II (rev 0x10000)
 Config path     : fs0:boot.cfg
@@ -70,7 +71,7 @@ gpt-writeback   : on
 ```
 
 The `...` is upstream's own middle — OS indications, ACPI, SMBIOS, GOP —
-which depends on the firmware rather than on this build. `Revision 1.1` is
+which depends on the firmware rather than on this build. `Revision 1.2` is
 this build's version, from [src/version](src/version), and `Base` is the
 upstream revision it was built from; the two numbers are separate because
 what this tree is — the local sources, the systems it boots — has its own

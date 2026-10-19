@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.1 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.2 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -35,3 +35,12 @@ src/, the systems it can boot -- and not the upstream loader.
 	gptboot uses them, bootonce written back as gptboot writes it
 	("gpt-writeback"), and an optional Lua interpreter with a menu in it
 	(EFIBOOT_LUA=yes, "lua", /boot/lua/loader.lua).
+1.2:	What FreeBSD's loader does with an environment and with ZFS, as far
+	as reading goes.  The FreeBSD kernel environment is a store now
+	("set", "unset", "show", kenv.<name>= in efiboot.cfg), fed by
+	/boot/loader.conf, and words typed on the boot command line win over
+	it rather than the other way about.  ZFS gains "lszfs" and "bootenv":
+	the datasets in a pool, the boot environments under <pool>/ROOT with
+	the bootfs and bootonce ones marked, and a pool offered in ps-menu,
+	which could not see one before.  Nothing is written to a pool, so a
+	ZFS bootonce is offered first rather than consumed.

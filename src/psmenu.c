@@ -55,6 +55,9 @@
 #include "efiblock.h"
 #include "lspart.h"
 #include "module.h"
+#ifdef EFIBOOT_ZFS
+#include "zfs/efizfs.h"
+#endif
 
 #include <lib/libsa/stand.h>
 
@@ -159,6 +162,13 @@ psmenu_bootcmd(const struct psmenu_entry *e, char *buf, size_t buflen)
 	}
 
 	if (strcmp(e->ostype, "FreeBSD") == 0) {
+#ifdef EFIBOOT_ZFS
+		if (strcmp(e->dev, "zfs") == 0) {
+			snprintf(buf, buflen, "zfs:%s:/boot/kernel/kernel",
+			    e->label);
+			return true;
+		}
+#endif
 		snprintf(buf, buflen, "%s:/boot/kernel/kernel", e->dev);
 		return true;
 	}
@@ -343,6 +353,31 @@ psmenu_boot_entry(struct psmenu_entry *e)
  * automatic use below, where a machine that boots off the network or has no
  * recognisable system on its disks should just carry on as before.
  */
+/*
+ * A ZFS root, which is not a partition this loader can probe: nothing opens
+ * "hd0d:/boot/kernel/kernel" on a freebsd-zfs partition, so without this a
+ * machine that boots ZFS has nothing in the menu.  The entry is the boot
+ * environment the pool would boot -- bootonce if it has one, else bootfs --
+ * and booting it is the same "boot zfs:..." anyone would type.
+ */
+#ifdef EFIBOOT_ZFS
+static void
+psmenu_collect_zfs(struct psmenu *menu)
+{
+	char be[ZFSBE_MAXNAME];
+	struct psmenu_entry *e;
+
+	if (menu->n == PSMENU_MAX || !zfsbe_menu_default(be, sizeof(be)))
+		return;
+
+	e = &menu->entry[menu->n++];
+	memset(e, 0, sizeof(*e));
+	snprintf(e->dev, sizeof(e->dev), "zfs");
+	strlcpy(e->label, be, sizeof(e->label));
+	e->ostype = "FreeBSD";
+}
+#endif
+
 static void
 psmenu_run(int timeout, bool quiet)
 {
@@ -353,6 +388,9 @@ psmenu_run(int timeout, bool quiet)
 
 	memset(&menu, 0, sizeof(menu));
 	efi_block_foreach_part(psmenu_collect, &menu);
+#ifdef EFIBOOT_ZFS
+	psmenu_collect_zfs(&menu);
+#endif
 
 	if (menu.n == 0) {
 		if (!quiet)

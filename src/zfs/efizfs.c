@@ -239,6 +239,26 @@ efi_zfs_found(void)
 }
 
 /*
+ * The same, but scanning for pools first if nobody has yet.  Opening a
+ * "zfs:" path is what used to trigger the scan; "lszfs" and the menu ask
+ * before any path exists, so the trigger lives here now.  The scan is done
+ * once -- it reads a label off every block device the firmware has.
+ */
+bool
+efi_zfs_available(void)
+{
+
+	if (!efizfs_probed) {
+		efizfs_probed = true;
+		efi_zfs_probe();
+		if (efi_zfs_found())
+			efi_zfs_show();
+	}
+
+	return efi_zfs_found();
+}
+
+/*
  * "pool/dataset", "pool" or "" -- return the pool and the dataset's object
  * number.  With no pool named, the only pool is used.
  */
@@ -374,13 +394,7 @@ efi_zfs_open(struct open_file *f, const char *fname, char **file)
 		return EINVAL;
 
 	/* Scan for pools the first time someone asks for one. */
-	if (!efizfs_probed) {
-		efizfs_probed = true;
-		efi_zfs_probe();
-		if (efi_zfs_found())
-			efi_zfs_show();
-	}
-	if (!efi_zfs_found())
+	if (!efi_zfs_available())
 		return ENXIO;
 
 	spec = fname + 4;
@@ -597,4 +611,169 @@ efi_zfs_rootfs(void)
 {
 
 	return efizfs_bootds[0] != '\0' ? efizfs_bootds : NULL;
+}
+
+/*
+ * -------------------------------------------------------------------------
+ * Datasets and boot environments.
+ *
+ * FreeBSD's loader can list the datasets in a pool ("lszfs") and offer the
+ * boot environments under <pool>/ROOT as things to boot, defaulting to the
+ * one the pool's bootfs property names and honouring a bootonce left in the
+ * pool's bootenv.  All of that is reading, and the reader below is the one
+ * FreeBSD uses, so it is the same answers from the same code.
+ *
+ * What is deliberately not here is the writing half.  FreeBSD clears a
+ * bootonce by rewriting the pool's bootenv nvlist
+ * (zfs_get_bootonce_spa() does it as a side effect of reading, which is why
+ * this file does not call it); efizfs_phys_write() returns EROFS and this
+ * loader writes nothing to a pool.  So "bootonce" here means "offered
+ * first", not "offered once" -- doc/support-freebsd.md says so.
+ *
+ * These live in this file because it is the translation unit that includes
+ * zfsimpl.c, and everything below is reached through static functions in
+ * there.
+ */
+
+/* zfs_callback_dataset() takes a callback with no argument of its own. */
+static void	(*efizfs_ds_cb)(const char *, void *);
+static void	 *efizfs_ds_arg;
+
+static int
+efizfs_ds_trampoline(const char *name, uint64_t objnum __unused)
+{
+
+	if (efizfs_ds_cb != NULL)
+		(*efizfs_ds_cb)(name, efizfs_ds_arg);
+
+	return 0;
+}
+
+/*
+ * The datasets directly under <spec>, which is a pool ("zroot") or a
+ * dataset in one ("zroot/ROOT").  Names are the last component only, as ZFS
+ * stores them.
+ */
+int
+efi_zfs_dataset_foreach(const char *spec, void (*cb)(const char *, void *),
+    void *arg)
+{
+	char poolname[ZFS_MAXNAMELEN];
+	const char *slash;
+	spa_t *spa;
+	uint64_t objnum;
+	size_t len;
+	int rv;
+
+	/*
+	 * Not efizfs_parse_dataset(): a bare pool name means the pool's
+	 * bootfs there, which is what booting wants, while listing wants the
+	 * pool's own root dataset -- "lszfs zroot" should show ROOT, usr, var
+	 * and the rest, not the children of zroot/ROOT/default.
+	 */
+	slash = strchr(spec, '/');
+	len = slash == NULL ? strlen(spec) : (size_t)(slash - spec);
+	if (len == 0 || len >= sizeof(poolname))
+		return EINVAL;
+	memcpy(poolname, spec, len);
+	poolname[len] = '\0';
+
+	STAILQ_FOREACH(spa, &zfs_pools, spa_link)
+		if (strcmp(spa->spa_name, poolname) == 0)
+			break;
+	if (spa == NULL)
+		return ENXIO;
+	if (zfs_spa_init(spa) != 0)
+		return EIO;
+
+	rv = zfs_lookup_dataset(spa, slash != NULL ? slash + 1 : "", &objnum);
+	if (rv != 0)
+		return rv;
+
+	efizfs_ds_cb = cb;
+	efizfs_ds_arg = arg;
+	rv = zfs_callback_dataset(spa, objnum, efizfs_ds_trampoline);
+	efizfs_ds_cb = NULL;
+	efizfs_ds_arg = NULL;
+
+	return rv;
+}
+
+/*
+ * The pools, by name.
+ */
+void
+efi_zfs_pool_foreach(void (*cb)(const char *, void *), void *arg)
+{
+	spa_t *spa;
+
+	STAILQ_FOREACH(spa, &zfs_pools, spa_link)
+		(*cb)(spa->spa_name, arg);
+}
+
+/*
+ * The dataset the pool's bootfs property names -- the default boot
+ * environment -- as "pool/dataset", or NULL.  zfs_get_root() is what
+ * resolves bootfs, and zfs_rlookup() turns the object number back into a
+ * name.
+ */
+int
+efi_zfs_bootfs(const char *pool, char *buf, size_t buflen)
+{
+	char name[ZFS_MAXNAMELEN];
+	spa_t *spa;
+	uint64_t objnum, rootnum;
+	int rv;
+
+	rv = efizfs_parse_dataset(pool, &spa, &objnum);
+	if (rv != 0)
+		return rv;
+
+	/* The pool's own root dataset: bootfs unset points here. */
+	if (zfs_lookup_dataset(spa, "", &rootnum) == 0 && objnum == rootnum)
+		return ENOENT;
+
+	if (zfs_rlookup(spa, objnum, name) != 0)
+		return ENOENT;
+
+	snprintf(buf, buflen, "%s%s%s", spa->spa_name,
+	    name[0] != '\0' ? "/" : "", name);
+
+	return 0;
+}
+
+/*
+ * A bootonce left in the pool's bootenv nvlist, as "pool/dataset".  Read
+ * only: zfs_get_bootonce_spa() would clear it, which needs a write.
+ */
+int
+efi_zfs_bootonce(const char *pool, char *buf, size_t buflen)
+{
+	static const char * const keys[] = {
+		OS_BOOTONCE, FREEBSD_BOOTONCE, ILLUMOS_BOOTONCE,
+	};
+	nvlist_t *benv;
+	spa_t *spa;
+	uint64_t objnum;
+	char *value;
+	int size, rv;
+	size_t n;
+
+	rv = efizfs_parse_dataset(pool, &spa, &objnum);
+	if (rv != 0)
+		return rv;
+
+	if ((rv = zfs_get_bootenv_spa(spa, &benv)) != 0)
+		return rv;
+
+	for (n = 0; n < __arraycount(keys); n++) {
+		value = NULL;
+		if (nvlist_find(benv, keys[n], DATA_TYPE_STRING, NULL, &value,
+		    &size) == 0 && size > 0) {
+			strlcpy(buf, value, buflen);
+			return 0;
+		}
+	}
+
+	return ENOENT;
 }

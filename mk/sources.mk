@@ -78,7 +78,7 @@ EFIBOOT_SRCS.lua	= $(LUA)/lapi.c $(LUA)/lcode.c $(LUA)/lctype.c \
 # It is vendored so that a diff against FreeBSD still shows the whole of
 # liblua.
 
-EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
+EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/zfs/zfscmd.c src/devopen.c \
 			  $(FBSD)/stand/libsa/zfs/nvlist.c \
 			  $(FBSD)/stand/libsa/zfs/list.c \
 			  $(FBSD)/lz4/lz4.c
