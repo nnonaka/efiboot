@@ -45,6 +45,36 @@ hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  bootme
 | `show-ps-menu`, `gpt-writeback` | `{on\|off}`, and `boot.cfg` keys. The second decides whether booting a `bootonce` partition writes the GPT back — the only disk write in this tree |
 | `version` | upstream's, plus what this binary was built from and with |
 
+Every knob that decides what a `bootx64.efi` can do is a compile-time one,
+so `version` says which ones this binary has, under the banner it boots
+with:
+
+```
+>> NetBSD/amd64 EFI Boot (x64)
+>> Revision 1.0 (Sun Oct 18 20:58:35 UTC 2026)
+
+> version
+Version         : 1.0 (Sun Oct 18 20:58:35 UTC 2026) (11.0)
+EFI             : 2.70
+Firmware        : Ubuntu distribution of EDK II (rev 0x10000)
+Config path     : fs0:boot.cfg
+...
+Base            : NetBSD efiboot 2.16
+Options         : acpi multiboot2 freebsd linux zfs, timeout 5
+File systems    : ffsv1 ffsv2 msdos cd9660 ext2 minixfs3 zfs
+Compiler        : gcc 13.3.0
+show-ps-menu    : on
+gpt-writeback   : on
+```
+
+The `...` is upstream's own middle — OS indications, ACPI, SMBIOS, GOP —
+which depends on the firmware rather than on this build. `Revision 1.0` is
+this build's version, from [src/version](src/version), and `Base` is the
+upstream revision it was built from; the two numbers are separate because
+what this tree is — the local sources, the systems it boots — has its own
+history. The last two lines are state rather than build facts: `boot.cfg` or
+the prompt may have turned either off.
+
 `boot.cfg` is looked for in three places rather than upstream's one: next to
 the loader, at the root of its file system, and on the device the kernel is
 expected on. [doc/commands.md](doc/commands.md) has all of this in full.
@@ -82,9 +112,5 @@ them, including the one CDDL corner (`freebsd/sys/cddl`, linked in only when
 * gnu-efi comes from upstream ([ncroxon/gnu-efi]) at 4.0.4, not from netminix
   (which still carries 3.0.14). `make update-gnu-efi` updates it; the local
   changes are in [patches/gnu-efi/](patches/gnu-efi).
-
-This build has its own version, starting at 1.0 and printed by `version`,
-with the upstream revision it came from beside it — see
-[src/version](src/version).
 
 [ncroxon/gnu-efi]: https://github.com/ncroxon/gnu-efi
