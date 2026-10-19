@@ -196,6 +196,31 @@ kernel, where their loader keeps a preload list it can add to at any time.
 So `pnpautoload` decides what to load and says so, and the next `boot`
 loads it — through the same path a `module=` takes, dependencies and all.
 
+#### nvstore
+
+The bootenv nvlist in a pool's labels has a nested list of its own, and
+that is FreeBSD's `nvstore`: key/value pairs that survive a reboot, beside
+the `bootonce` rather than in it. Their loader's commands are here, with
+the same options:
+
+```
+> nvstore -l
+stores:
+	zroot
+> nvstore zroot console comconsole		set one
+> nvstore zroot -l
+console=comconsole
+> nvstore zroot -g console
+console=comconsole
+> nvstore zroot -d console			forget one
+```
+
+A store is a pool, named as the pool is. Everything stored here is a
+string — their `-t <type>` exists for the types their loader can write from
+other sources, and a value typed at a prompt is a string in both. Setting
+or deleting writes the labels, so `zfs-writeback off` stops it, exactly as
+it stops a `bootonce` being taken.
+
 ### The kernel environment
 
 A FreeBSD kernel takes its tunables from an environment the loader hands

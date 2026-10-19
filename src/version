@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.6 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.7 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -73,3 +73,8 @@ src/, the systems it can boot -- and not the upstream loader.
 	touches the label's boot-environment block and nothing else; what
 	this tree adds is the device write under it, where EROFS used to be.
 	"zfs-writeback off" puts that back.  Also "reloadbe".
+1.7:	"nvstore", FreeBSD's commands for the key/value store a pool keeps
+	in the nested list beside the bootonce in its labels: list the
+	stores, list, get, set and forget keys.  Everything stored is a
+	string, and a write goes the same way a bootonce does, so
+	"zfs-writeback off" stops it too.

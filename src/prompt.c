@@ -162,6 +162,7 @@ static const struct boot_command local_commands[] = {
 	{ "lszfs",	command_lszfs,		"lszfs [<pool>[/<dataset>]]" },
 	{ "bootenv",	command_bootenv,	"bootenv [-o] [<name>]" },
 	{ "reloadbe",	command_reloadbe,	"reloadbe" },
+	{ "nvstore",	command_nvstore,	"nvstore [-l] [<pool> ...]" },
 	{ "zfs-writeback", command_zfswriteback, "zfs-writeback [{on|off}]" },
 #endif
 #if defined(EFIBOOT_FREEBSD) && defined(EFIBOOT_FDT)

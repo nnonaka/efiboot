@@ -937,3 +937,185 @@ efi_zfs_bootenv_reload(void)
 	STAILQ_FOREACH(spa, &zfs_pools, spa_link)
 		spa->spa_bootenv = NULL;
 }
+
+/*
+ * The pool's non-volatile store: FreeBSD's "nvstore".
+ *
+ * The bootenv nvlist in the pool's labels has a nested list under
+ * "<os>:nvstore" (OS_NVSTORE), and that is the store their loader's
+ * nvstore commands read and write -- key/value pairs that survive a
+ * reboot, beside the bootonce at the root of the same nvlist.
+ *
+ * Everything here is the vendored reader's nvlist code; what this file
+ * supplies is the write underneath (efizfs_phys_write) and these four
+ * operations over it.
+ */
+static int
+efizfs_nvstore_get_list(const char *pool, spa_t **spap, nvlist_t **benvp,
+    nvlist_t **nvp, bool create)
+{
+	uint64_t objnum;
+	nvlist_t *nv;
+	int rv;
+
+	rv = efizfs_parse_dataset(pool, spap, &objnum);
+	if (rv != 0)
+		return rv;
+
+	if (zfs_get_bootenv_spa(*spap, benvp) != 0 || *benvp == NULL) {
+		if (!create)
+			return ENOENT;
+		*benvp = nvlist_create(NV_UNIQUE_NAME);
+		if (*benvp == NULL)
+			return ENOMEM;
+	}
+
+	if (nvlist_find(*benvp, OS_NVSTORE, DATA_TYPE_NVLIST, NULL, &nv,
+	    NULL) != 0) {
+		if (!create)
+			return ENOENT;
+		nv = nvlist_create(NV_UNIQUE_NAME);
+		if (nv == NULL)
+			return ENOMEM;
+	}
+
+	*nvp = nv;
+
+	return 0;
+}
+
+int
+efi_zfs_nvstore_print(const char *pool)
+{
+	nvlist_t *benv, *nv;
+	nvp_header_t *nvh;
+	spa_t *spa;
+	int rv, n = 0;
+
+	rv = efizfs_nvstore_get_list(pool, &spa, &benv, &nv, false);
+	if (rv != 0)
+		return rv;
+
+	/*
+	 * Not nvpair_print(): it formats with "%.*s", which libsa's printf
+	 * does not implement -- the names come out as ".*s".  The pair is
+	 * laid out as the header, the name as a counted string, then the
+	 * value, which is enough to print a string pair plainly.
+	 */
+	nvh = NULL;
+	while ((nvh = nvlist_next_nvpair(nv, nvh)) != NULL) {
+		nv_string_t *name;
+		nv_pair_data_t *data;
+		char key[128], val[256];
+		size_t len;
+
+		name = (nv_string_t *)((uintptr_t)nvh + sizeof(*nvh));
+		data = (nv_pair_data_t *)NV_ALIGN4((uintptr_t)
+		    &name->nv_data[0] + name->nv_size);
+
+		len = name->nv_size;
+		if (len >= sizeof(key))
+			len = sizeof(key) - 1;
+		memcpy(key, name->nv_data, len);
+		key[len] = '\0';
+
+		if (data->nv_type == DATA_TYPE_STRING) {
+			nv_string_t *sv = (nv_string_t *)&data->nv_data[0];
+
+			len = sv->nv_size;
+			if (len >= sizeof(val))
+				len = sizeof(val) - 1;
+			memcpy(val, sv->nv_data, len);
+			val[len] = '\0';
+			printf("%s=%s\n", key, val);
+		} else {
+			printf("%s (type %d, %d element%s)\n", key,
+			    data->nv_type, data->nv_nelem,
+			    data->nv_nelem == 1 ? "" : "s");
+		}
+		n++;
+	}
+
+	return n == 0 ? ENOENT : 0;
+}
+
+int
+efi_zfs_nvstore_get(const char *pool, const char *key, char *buf,
+    size_t buflen)
+{
+	nvlist_t *benv, *nv;
+	spa_t *spa;
+	char *value;
+	int size, rv;
+
+	rv = efizfs_nvstore_get_list(pool, &spa, &benv, &nv, false);
+	if (rv != 0)
+		return rv;
+
+	if (nvlist_find(nv, key, DATA_TYPE_STRING, NULL, &value, &size) != 0)
+		return ENOENT;
+
+	strlcpy(buf, value, buflen);
+
+	return 0;
+}
+
+/*
+ * Set or remove, and commit the whole bootenv back to the labels -- the
+ * nested list has to be re-added either way, since it is stored by value.
+ */
+static int
+efizfs_nvstore_commit(spa_t *spa, nvlist_t *benv, nvlist_t *nv)
+{
+	int rv;
+
+	(void)nvlist_remove(benv, OS_NVSTORE, DATA_TYPE_NVLIST);
+	rv = nvlist_add_nvlist(benv, OS_NVSTORE, nv);
+	if (rv != 0)
+		return rv;
+
+	return zfs_set_bootenv_spa(spa, benv);
+}
+
+int
+efi_zfs_nvstore_set(const char *pool, const char *key, const char *value)
+{
+	nvlist_t *benv, *nv;
+	spa_t *spa;
+	int rv;
+
+	if (!efizfs_writeback)
+		return EROFS;
+
+	rv = efizfs_nvstore_get_list(pool, &spa, &benv, &nv, true);
+	if (rv != 0)
+		return rv;
+
+	(void)nvlist_remove(nv, key, DATA_TYPE_STRING);
+	rv = nvlist_add_string(nv, key, value);
+	if (rv != 0)
+		return rv;
+
+	return efizfs_nvstore_commit(spa, benv, nv);
+}
+
+int
+efi_zfs_nvstore_unset(const char *pool, const char *key)
+{
+	nvlist_t *benv, *nv;
+	spa_t *spa;
+	int rv;
+
+	if (!efizfs_writeback)
+		return EROFS;
+
+	rv = efizfs_nvstore_get_list(pool, &spa, &benv, &nv, false);
+	if (rv != 0)
+		return rv;
+
+	rv = nvlist_remove(nv, key, DATA_TYPE_STRING);
+	if (rv != 0)
+		return ENOENT;
+
+	return efizfs_nvstore_commit(spa, benv, nv);
+}

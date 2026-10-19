@@ -318,3 +318,136 @@ zfsbe_menu_default(char *buf, size_t buflen)
 
 	return zfsbe_default(pool, buf, buflen);
 }
+
+/*
+ * nvstore -- the pool's non-volatile store, with FreeBSD's option surface
+ * (stand/common/nvstore.c):
+ *
+ *	nvstore -l			the stores there are
+ *	nvstore <pool> -l		the keys in one
+ *	nvstore <pool> -g <key>		one key
+ *	nvstore <pool> -d <key>		forget one
+ *	nvstore <pool> <key> <value>	set one
+ *
+ * A store is a pool, named as the pool is, and the keys live in the nested
+ * "<os>:nvstore" list of the bootenv in its labels -- beside the bootonce,
+ * not in it.  Setting one writes to the pool, so "zfs-writeback off" stops
+ * it, as it stops a bootonce being taken.
+ *
+ * FreeBSD's command takes "-t <type>" as well; everything this one stores
+ * is a string, which is what their loader writes for anything typed at the
+ * prompt.
+ */
+static void
+nvstore_usage(void)
+{
+
+	printf("usage: nvstore -l\n");
+	printf("       nvstore <pool> -l\n");
+	printf("       nvstore <pool> -g <key>\n");
+	printf("       nvstore <pool> -d <key>\n");
+	printf("       nvstore <pool> <key> <value>\n");
+}
+
+static void
+nvstore_list_one(const char *pool, void *arg)
+{
+	int *n = arg;
+
+	printf("\t%s\n", pool);
+	(*n)++;
+}
+
+void
+command_nvstore(char *arg)
+{
+	char pool[ZFSBE_MAXNAME], value[ZFSBE_MAXNAME];
+	char *word, *key, *rest;
+	int n = 0, rv;
+
+	while (*arg == ' ' || *arg == '\t')
+		arg++;
+
+	if (!efi_zfs_available()) {
+		printf("nvstore: no ZFS pools\n");
+		return;
+	}
+
+	if (strcmp(arg, "-l") == 0) {
+		printf("stores:\n");
+		efi_zfs_pool_foreach(nvstore_list_one, &n);
+		if (n == 0)
+			printf("\t(none)\n");
+		return;
+	}
+
+	/* <pool> ... */
+	word = arg;
+	rest = strchr(arg, ' ');
+	if (rest == NULL) {
+		nvstore_usage();
+		return;
+	}
+	*rest++ = '\0';
+	while (*rest == ' ')
+		rest++;
+	strlcpy(pool, word, sizeof(pool));
+
+	if (strcmp(rest, "-l") == 0) {
+		rv = efi_zfs_nvstore_print(pool);
+		if (rv == ENOENT)
+			printf("nvstore: %s: nothing stored\n", pool);
+		else if (rv != 0)
+			printf("nvstore: %s: %s\n", pool, strerror(rv));
+		return;
+	}
+
+	if (strncmp(rest, "-g", 2) == 0 || strncmp(rest, "-d", 2) == 0) {
+		bool del = rest[1] == 'd';
+
+		key = rest + 2;
+		while (*key == ' ')
+			key++;
+		if (*key == '\0') {
+			nvstore_usage();
+			return;
+		}
+
+		if (del) {
+			rv = efi_zfs_nvstore_unset(pool, key);
+			if (rv == EROFS)
+				printf("nvstore: zfs-writeback is off\n");
+			else if (rv == ENOENT)
+				printf("nvstore: %s: %s: not set\n", pool, key);
+			else if (rv != 0)
+				printf("nvstore: %s: %s\n", key, strerror(rv));
+			return;
+		}
+
+		rv = efi_zfs_nvstore_get(pool, key, value, sizeof(value));
+		if (rv == 0)
+			printf("%s=%s\n", key, value);
+		else if (rv == ENOENT)
+			printf("nvstore: %s: %s: not set\n", pool, key);
+		else
+			printf("nvstore: %s: %s\n", key, strerror(rv));
+		return;
+	}
+
+	/* <key> <value> */
+	key = rest;
+	rest = strchr(key, ' ');
+	if (rest == NULL) {
+		nvstore_usage();
+		return;
+	}
+	*rest++ = '\0';
+	while (*rest == ' ')
+		rest++;
+
+	rv = efi_zfs_nvstore_set(pool, key, rest);
+	if (rv == EROFS)
+		printf("nvstore: zfs-writeback is off\n");
+	else if (rv != 0)
+		printf("nvstore: %s: %s\n", key, strerror(rv));
+}

@@ -38,6 +38,12 @@ void	efi_zfs_bootenv_reload(void);
 bool	efi_zfs_writeback_enabled(void);
 void	command_zfswriteback(char *);
 void	command_reloadbe(char *);
+void	command_nvstore(char *);
+
+int	efi_zfs_nvstore_print(const char *);
+int	efi_zfs_nvstore_get(const char *, const char *, char *, size_t);
+int	efi_zfs_nvstore_set(const char *, const char *, const char *);
+int	efi_zfs_nvstore_unset(const char *, const char *);
 
 extern struct fs_ops zfs_fs_ops;
 
