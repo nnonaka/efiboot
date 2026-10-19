@@ -148,8 +148,8 @@ rather than replaced.
 
 | | what it does |
 | --- | --- |
-| `lspart` | the partitions this loader can boot from, one line each: device name, label, partition type, and what was found installed there. The device column is what `boot` takes, so a line is something that can be typed. ESPs are left out. |
-| `ps-menu [seconds]` | the same partitions as a numbered menu, less the ones nothing here can boot. `RETURN` or the timeout (default 10 s) takes the first, a digit takes that one, any other key returns to the prompt. With exactly one candidate there is nothing to choose, so it is booted without a list. |
+| `lspart` | the partitions this loader can boot from, one line each: device name, label, partition type, what was found installed there, and the GPT boot attributes (`bootme`, `bootonce`, `bootfailed` — the bits FreeBSD's `gptboot` selects on; see [support-freebsd.md](doc/support-freebsd.md#the-boot-attributes-as-gptboot-reads-them)). The device column is what `boot` takes, so a line is something that can be typed. ESPs are left out. |
+| `ps-menu [seconds]` | the same partitions as a numbered menu, less the ones nothing here can boot. `RETURN` or the timeout (default 10 s) takes the entry marked `->` — chosen by the GPT boot attributes, by `gptboot`'s rule — a digit takes that one, any other key returns to the prompt. With exactly one candidate there is nothing to choose, so it is booted without a list. |
 | `show-ps-menu [{on\|off}]` | whether `ps-menu` runs by itself when there is no menu to show. Default `on`; `off` restores upstream's countdown through `netbsd`, `netbsd.gz`, `onetbsd` and the rest. With no argument it says which it is. Also a `boot.cfg` key. |
 | `version` (and `ver`) | upstream's output, then what this binary was built from and with — see below. |
 

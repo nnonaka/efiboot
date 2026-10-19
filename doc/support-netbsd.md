@@ -49,11 +49,11 @@ What can be booted from, and what is on it:
 
 ```
 > lspart
-device label            type            ostype
-hd1b   -                linux-data      -
-hd1d   "FreeBSD11"      freebsd-ufs     FreeBSD
-hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD
-hd1f   "FreeBSD13"      freebsd-ufs     FreeBSD
+device label            type            ostype   attrs
+hd1b   -                linux-data      -        -
+hd1d   "FreeBSD11"      freebsd-ufs     FreeBSD  -
+hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  -
+hd1f   "FreeBSD13"      freebsd-ufs     FreeBSD  -
 ```
 
 That is a real multi-boot disk: one GPT with an ESP, an Ubuntu root, three
@@ -84,6 +84,12 @@ pointing at:
   in libsa can list a directory to the console but cannot hand the names
   back, so a `/boot` with only a versioned `vmlinuz-6.18.52-virt` in it says
   `-`, which is the honest answer.
+* **attrs** — the GPT boot attributes `bootme`, `bootonce` and `bootfailed`,
+  which is how a FreeBSD installation says which partition to boot and what
+  `ps-menu` takes its default from; `-` for a disklabel or CD9660 partition,
+  which has nowhere to keep them. See
+  [support-freebsd.md](support-freebsd.md#the-boot-attributes-as-gptboot-reads-them).
+  None are set on this disk, which is the usual case.
 
 The partitions listed are the ones the loader enumerated, which are exactly
 the ones `boot` can reach, less the EFI system partitions: an ESP holds
@@ -97,25 +103,55 @@ The same list, numbered, as something to choose from:
 
 ```
 > ps-menu
- 1. hd1d   "FreeBSD11"      FreeBSD
- 2. hd1e   "FreeBSD12"      FreeBSD
- 3. hd1f   "FreeBSD13"      FreeBSD
-choose 1-3, RETURN for 1, anything else for the prompt: 10 seconds. 9 seconds. ...
-ps-menu: boot hd1e:/boot/kernel/kernel
+    1. hd1d   "FreeBSD11"      FreeBSD  -
+    2. hd1e   "FreeBSD12"      FreeBSD  bootme
+->  3. hd1f   "FreeBSD13"      FreeBSD  bootme bootonce
+choose 1-3, RETURN for 3, anything else for the prompt: 10 seconds. 9 seconds. ...
+ps-menu: boot hd1f:/boot/kernel/kernel
 ```
 
-A digit takes that entry, RETURN or the timeout takes the first, and any
-other key leaves the menu for the prompt. The timeout is 10 seconds, or
-`ps-menu <seconds>`. Entries whose ostype is `-` are left out — a menu entry
-has to know what to boot — and so is OpenBSD, which `lspart` recognises but
-this loader cannot boot. With exactly one entry there is nothing to choose,
-so no list is printed and it is booted straight away:
+A digit takes that entry, RETURN or the timeout takes the one marked `->`,
+and any other key leaves the menu for the prompt. The timeout is 10 seconds,
+or `ps-menu <seconds>`. Entries whose ostype is `-` are left out — a menu
+entry has to know what to boot — and so is OpenBSD, which `lspart`
+recognises but this loader cannot boot. With exactly one entry there is
+nothing to choose, so no list is printed and it is booted straight away:
 
 ```
 > ps-menu
 ps-menu: hd1a (NetBSD)
 ps-menu: boot hd1a:/netbsd
 ```
+
+### Which entry is the default
+
+The last column is the GPT boot attributes, and they decide the default by
+the rule FreeBSD's `gptboot` uses (`stand/libsa/gpt.c`, `gptread()`):
+
+| | the default is |
+| --- | --- |
+| 1 | the first entry with both `bootme` and `bootonce` |
+| 2 | failing that, the first with `bootme` and not `bootonce` |
+| 3 | failing that, the first entry |
+
+so a disk that says nothing behaves as before, and one where a FreeBSD
+installation set `bootme` is offered what it asked for.
+[doc/support-freebsd.md](support-freebsd.md#the-boot-attributes-as-gptboot-reads-them)
+has the bits and the commands that set them.
+
+Two deliberate differences from `gptboot`, which has to pick one partition
+rather than show a list:
+
+* the entries stay in device order and nothing is hidden, so the numbering
+  does not move between boots and the other systems on the disk are still
+  offered; only the default moves.
+* `gptboot` clears `bootme` before trying a `bootonce` partition and turns a
+  leftover `bootonce` into `bootfailed`, which is what keeps a `bootonce`
+  from being retried for ever. This loader does not write to a disk at all,
+  so the bit stays set and "boot it once" is really "boot it until the
+  system clears it": an installation that hangs will be offered again on the
+  next boot. `bootfailed` by itself neither promotes nor demotes an entry —
+  `gptboot`'s own fallback does not look at it either.
 
 What each entry boots:
 

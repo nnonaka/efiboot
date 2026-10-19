@@ -24,6 +24,8 @@ bool		part_is_esp(struct efi_block_part *);
 void		part_label(struct efi_block_part *, char *, size_t);
 const char	*part_ostype(const char *);
 bool		part_glob(const char *, const char *, char *, size_t);
+uint64_t	part_bootattr(struct efi_block_part *);
+void		part_attrstr(uint64_t, char *, size_t);
 
 /* src/psmenu.c */
 void		command_psmenu(char *);

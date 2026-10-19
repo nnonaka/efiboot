@@ -122,6 +122,56 @@ probes decide what is in there. On the GPT side, `freebsd-ufs` partitions are
 recognised; `freebsd-zfs` needs nothing, since the ZFS reader probes every
 block device itself.
 
+#### The boot attributes, as gptboot reads them
+
+`ent_attr` of a GPT entry carries three bits FreeBSD defined for its own
+loaders, which `sys/sys/disklabel_gpt.h` in the NetBSD tree carries too
+(`GPT_ENT_ATTR_BOOTME`, bit 59; `BOOTONCE`, 58; `BOOTFAILED`, 57).
+`lspart` shows them:
+
+```
+> lspart
+device label            type            ostype   attrs
+hd1a   "FB-bootme"      freebsd-ufs     -        bootme
+hd1b   "FB-once"        freebsd-ufs     -        bootme bootonce
+hd1c   "FB-failed"      freebsd-ufs     -        bootfailed
+hd1d   "NB-plain"       netbsd-ffs      -        -
+```
+
+They are set from the running system with
+
+```
+gpart set -a bootme -i 2 vtbd0		# FreeBSD
+gpt set -a bootme -i 2 wd0		# NetBSD
+```
+
+What FreeBSD's `gptboot` does with them (`stand/libsa/gpt.c`, `gptread()`):
+of the partitions of the type it wants, it takes the first with both
+`bootme` and `bootonce`, failing that the first with `bootme` alone, and
+failing that — on the first pass only — simply the first one. It also
+writes the bits back as it goes: `bootme` is cleared before a `bootonce`
+partition is tried, and a `bootonce` still set from a previous boot becomes
+`bootfailed`, so an installation that did not come up is not retried for
+ever. That is how a FreeBSD system says "boot this one next time", and it is
+`gptboot`, not the kernel, that acts on it.
+
+`ps-menu` picks its default entry by the same three-step rule — see
+[which entry is the default](support-netbsd.md#which-entry-is-the-default) —
+so a disk that asked for a particular partition gets it, and `lspart` shows
+the bits so it is clear why.
+
+What is not here is the write-back half: this loader does not write to a disk
+at all, and neither this one nor the NetBSD loader it came from has ever
+written a GPT. So `bootme` is not cleared before a `bootonce` partition is
+tried and a leftover `bootonce` never becomes `bootfailed` — "boot it once"
+is in practice "boot it until the system itself clears the bit", and an
+installation that hangs will be offered again. Clearing it is a one-liner
+from the running system:
+
+```
+gpart unset -a bootonce -i 2 vtbd0
+```
+
 This is the one place where a vendored file had to be replaced rather than
 extended: partition discovery and the device list are `static` in
 `sys/stand/efiboot/efiblock.c`, so [src/efiblock.c](../src/efiblock.c) is a copy

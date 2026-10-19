@@ -2,9 +2,10 @@
  * "lspart": the partitions this loader can boot from, one line each.
  *
  *	> lspart
- *	device label            type            ostype
- *	hd1a   -                4.2BSD          NetBSD
- *	hd1b   "Minix-root"     minix-mfs       MINIX
+ *	device label            type            ostype   attrs
+ *	hd1a   -                4.2BSD          NetBSD   -
+ *	hd1b   "Minix-root"     minix-mfs       MINIX    -
+ *	hd2a   "FreeBSD13"      freebsd-ufs     FreeBSD  bootme
  *
  * "device" is the name the boot command takes, so a line here is something
  * that can be typed at the prompt.  "type" is what the partitioning says:
@@ -12,7 +13,8 @@
  * is not one this loader knows), the file system type byte of a BSD
  * disklabel, or ISO9660.  "ostype" is what was actually found on the
  * partition -- see osprobe[] below -- and is the one column that costs
- * anything, since it opens a file per candidate.
+ * anything, since it opens a file per candidate.  "attrs" is the boot
+ * attributes of a GPT entry -- see part_attrs() below.
  *
  * The partitions listed are the ones efiblock.c enumerated, which are
  * exactly the ones "boot" can reach, less the EFI system partitions: an ESP
@@ -243,6 +245,69 @@ part_ostype(const char *devname)
 }
 
 /*
+ * The boot attributes of a GPT entry, the three FreeBSD defined bits in
+ * ent_attr that sys/sys/disklabel_gpt.h carries as well:
+ *
+ *	bootme		boot this partition
+ *	bootonce	boot it once, then stop trying
+ *	bootfailed	a bootonce attempt that did not come back
+ *
+ * FreeBSD's gptboot is what reads them (stand/libsa/gpt.c, gptread): of the
+ * partitions of the type it wants it takes the first with both bootme and
+ * bootonce, else the first with bootme alone, else, on the first pass only,
+ * simply the first -- and it writes the bits back as it goes, clearing
+ * bootme before it tries a bootonce partition and turning a bootonce left
+ * over from a previous boot into bootfailed.  So the bits are how a FreeBSD
+ * installation says "boot this one next time", set with
+ *
+ *	gpart set -a bootme -i <index> <disk>		(FreeBSD)
+ *	gpt set -a bootme -i <index> <disk>		(NetBSD)
+ *
+ * src/psmenu.c picks its default entry by the same rule; this loader still
+ * does not write to the disk, so the write-back half of gptboot is not here
+ * -- see psmenu_default() there for what that costs.
+ */
+uint64_t
+part_bootattr(struct efi_block_part *bpart)
+{
+
+	if (bpart->type != EFI_BLOCK_PART_GPT)
+		return 0;
+
+	return le64toh(bpart->gpt.ent.ent_attr) &
+	    (GPT_ENT_ATTR_BOOTME | GPT_ENT_ATTR_BOOTONCE |
+	     GPT_ENT_ATTR_BOOTFAILED);
+}
+
+void
+part_attrstr(uint64_t attr, char *buf, size_t buflen)
+{
+	static const struct {
+		uint64_t	bit;
+		const char	*name;
+	} attrname[] = {
+		{ GPT_ENT_ATTR_BOOTME,		"bootme" },
+		{ GPT_ENT_ATTR_BOOTONCE,	"bootonce" },
+		{ GPT_ENT_ATTR_BOOTFAILED,	"bootfailed" },
+	};
+	size_t n, len = 0;
+
+	buf[0] = '\0';
+
+	for (n = 0; n < __arraycount(attrname); n++) {
+		if ((attr & attrname[n].bit) == 0)
+			continue;
+		len += snprintf(buf + len, buflen - len, "%s%s",
+		    len == 0 ? "" : " ", attrname[n].name);
+		if (len >= buflen)
+			return;			/* truncated, but terminated */
+	}
+
+	if (len == 0)
+		strlcpy(buf, "-", buflen);
+}
+
+/*
  * An EFI system partition is where loaders live, not a system to boot, so it
  * is left out of the list.
  */
@@ -260,7 +325,7 @@ static void
 lspart_one(struct efi_block_dev *bdev, struct efi_block_part *bpart,
     void *arg)
 {
-	char devname[16], label[48], type[48];
+	char devname[16], label[48], type[48], attrs[32];
 	const char *ostype;
 	int *nfound = arg;
 
@@ -288,10 +353,12 @@ lspart_one(struct efi_block_dev *bdev, struct efi_block_part *bpart,
 		break;
 	}
 
+	part_attrstr(part_bootattr(bpart), attrs, sizeof(attrs));
+
 	ostype = part_ostype(devname);
-	printf("%-6s %-16s %-15s %s\n", devname,
+	printf("%-6s %-16s %-15s %-8s %s\n", devname,
 	    label[0] != '\0' ? label : "-", type,
-	    ostype != NULL ? ostype : "-");
+	    ostype != NULL ? ostype : "-", attrs);
 	(*nfound)++;
 }
 
@@ -300,7 +367,8 @@ command_lspart(char *arg)
 {
 	int nfound = 0;
 
-	printf("%-6s %-16s %-15s %s\n", "device", "label", "type", "ostype");
+	printf("%-6s %-16s %-15s %-8s %s\n", "device", "label", "type",
+	    "ostype", "attrs");
 	efi_block_foreach_part(lspart_one, &nfound);
 
 	if (nfound == 0)

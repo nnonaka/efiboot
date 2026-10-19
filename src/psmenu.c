@@ -2,16 +2,18 @@
  * "ps-menu": pick a system off the disks and boot it.
  *
  *	> ps-menu
- *	 1. hd1d "FreeBSD11"      FreeBSD
- *	 2. hd1e "FreeBSD12"      FreeBSD
- *	 3. hd1f "FreeBSD13"      FreeBSD
- *	choose 1-3, RETURN for 1, anything else for the prompt: 10 seconds.
+ *	   1. hd1d "FreeBSD11"      FreeBSD  -
+ *	   2. hd1e "FreeBSD12"      FreeBSD  bootme
+ *	-> 3. hd1f "FreeBSD13"      FreeBSD  bootme bootonce
+ *	choose 1-3, RETURN for 3, anything else for the prompt: 10 seconds.
  *
  * The partitions are the ones "lspart" lists, less the ones nothing here
  * recognises: a menu entry has to know what to boot.  With exactly one of
  * them there is nothing to choose, so no list is printed and it is booted
- * straight away.  RETURN or the timeout takes the first entry; a digit takes
- * that one; any other key leaves the menu and returns to the prompt.
+ * straight away.  RETURN or the timeout takes the default entry, marked
+ * "->" and named in the prompt and chosen by the GPT boot attributes (see
+ * psmenu_default() below); a digit takes that one; any other key leaves the
+ * menu and returns to the prompt.
  *
  *	ps-menu [seconds]	default 10
  *
@@ -64,6 +66,7 @@ struct psmenu_entry {
 	char		dev[16];
 	char		label[48];
 	const char	*ostype;
+	uint64_t	attr;		/* bootme/bootonce/bootfailed */
 };
 
 struct psmenu {
@@ -94,6 +97,7 @@ psmenu_collect(struct efi_block_dev *bdev, struct efi_block_part *bpart,
 	strlcpy(e->dev, devname, sizeof(e->dev));
 	part_label(bpart, e->label, sizeof(e->label));
 	e->ostype = ostype;
+	e->attr = part_bootattr(bpart);
 }
 
 /*
@@ -182,6 +186,48 @@ gone:
 }
 
 /*
+ * Which entry RETURN and the timeout take, by the rule FreeBSD's gptboot
+ * uses (stand/libsa/gpt.c, gptread): of the partitions it would consider,
+ * the first with both bootme and bootonce, failing that the first with
+ * bootme and not bootonce, failing that simply the first.  Same order here,
+ * over the entries this menu is offering; see part_bootattr() in
+ * src/lspart.c for the bits and doc/support-freebsd.md for what sets them.
+ *
+ * The entries are left in device order rather than sorted by this, so the
+ * numbering does not move around between boots; the default is marked
+ * instead.  Nothing is hidden either: gptboot, having one partition to pick,
+ * ignores everything without bootme once anything has it, while a menu is
+ * there to be looked at, and the other systems on the disk are still worth
+ * offering.
+ *
+ * What is deliberately missing is the other half of gptboot: it clears
+ * bootme before trying a bootonce partition and turns a leftover bootonce
+ * into bootfailed, which is what stops a bootonce from being retried for
+ * ever.  Writing to the GPT is not something this loader does, so a bootonce
+ * entry stays the default until the system itself clears it -- "boot it
+ * once" becomes "boot it until told otherwise", and an installation that
+ * hangs will be offered again.  bootfailed on its own does not move an entry
+ * up or down: gptboot's own fallback does not look at it either.
+ */
+static int
+psmenu_default(const struct psmenu *menu)
+{
+	const uint64_t both = GPT_ENT_ATTR_BOOTME | GPT_ENT_ATTR_BOOTONCE;
+	int i;
+
+	for (i = 0; i < menu->n; i++)
+		if ((menu->entry[i].attr & both) == both)
+			return i + 1;
+
+	for (i = 0; i < menu->n; i++)
+		if ((menu->entry[i].attr & GPT_ENT_ATTR_BOOTME) != 0 &&
+		    (menu->entry[i].attr & GPT_ENT_ATTR_BOOTONCE) == 0)
+			return i + 1;
+
+	return 1;
+}
+
+/*
  * quiet: say nothing when there is nothing to offer.  That is for the
  * automatic use below, where a machine that boots off the network or has no
  * recognisable system on its disks should just carry on as before.
@@ -190,7 +236,8 @@ static void
 psmenu_run(int timeout, bool quiet)
 {
 	struct psmenu menu;
-	int i, choice;
+	char attrs[32];
+	int i, choice, dflt;
 	char c;
 
 	memset(&menu, 0, sizeof(menu));
@@ -210,18 +257,23 @@ psmenu_run(int timeout, bool quiet)
 		return;
 	}
 
-	for (i = 0; i < menu.n; i++)
-		printf("%2d. %-6s %-16s %s\n", i + 1, menu.entry[i].dev,
-		    menu.entry[i].label[0] != '\0' ? menu.entry[i].label : "-",
-		    menu.entry[i].ostype);
+	dflt = psmenu_default(&menu);
 
-	printf("choose 1-%d, RETURN for 1, anything else for the prompt: ",
-	    menu.n);
+	for (i = 0; i < menu.n; i++) {
+		part_attrstr(menu.entry[i].attr, attrs, sizeof(attrs));
+		printf("%s%2d. %-6s %-16s %-8s %s\n",
+		    i + 1 == dflt ? "-> " : "   ", i + 1, menu.entry[i].dev,
+		    menu.entry[i].label[0] != '\0' ? menu.entry[i].label : "-",
+		    menu.entry[i].ostype, attrs);
+	}
+
+	printf("choose 1-%d, RETURN for %d, anything else for the prompt: ",
+	    menu.n, dflt);
 	c = awaitkey(timeout, 1);
 	printf("\n");
 
 	if (c == '\r' || c == '\n' || c == '\0')
-		choice = 1;			/* timed out, or RETURN */
+		choice = dflt;			/* timed out, or RETURN */
 	else if (c >= '1' && c < '1' + menu.n)
 		choice = c - '0';
 	else {
