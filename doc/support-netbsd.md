@@ -8,7 +8,7 @@ are reached by looking at the file first and falling through to here
 ([src/exec_hook.c](../src/exec_hook.c)), so with them built a NetBSD kernel
 takes one `read()` of a header more than it used to, and nothing else.
 
-See [README.md](../README.md) for the build and its options.
+See [build.md](build.md) for the build and its options.
 
 ## What the kernel is handed
 
@@ -26,7 +26,7 @@ selected), `MODULELIST` (what `load` asked for), `USERCONFCOMMANDS` (what
 | --- | --- |
 | `fs0:`, `fs1:`, ... | the firmware's own file systems, i.e. the ESP |
 | `hd0a:`, `hd1a:`, ... | block devices this loader partitions itself: GPT (including FreeBSD UFS and MINIX MFS types), MBR with a NetBSD disklabel, MBR with a FreeBSD slice, CD9660 |
-| `net0:` | TFTP, through the firmware's `EFI_PXE_BASE_CODE` (see the networking section of [README.md](../README.md)) |
+| `net0:` | TFTP, through the firmware's `EFI_PXE_BASE_CODE` (see [packaging.md](packaging.md#networking-the-firmwares-job)) |
 | `zfs:` | a ZFS pool (see [support-freebsd.md](support-freebsd.md)) |
 
 `boot.cfg` on any of those is parsed by libsa's `bootcfg.c` exactly as
@@ -35,7 +35,7 @@ upstream parses it — `menu=`, `default=`, `timeout=`, `banner=`, `userconf=`
 differs: next to the loader first, then the root of the loader's file system
 (upstream's only candidate), then the device the kernel is expected on, which
 is where an installation keeps it. See
-[Where boot.cfg comes from](../README.md#where-bootcfg-comes-from). The commands are the vendored
+[Where boot.cfg comes from](commands.md#where-bootcfg-comes-from). The commands are the vendored
 `boot.c` table: `boot`, `consdev`, `dev`, `devpath`, `efivar`, `fs`/`initrd`,
 `gop`, `load`/`load_mods`/`unload`/`modules`, `ls`, `mem`, `memmap`, `menu`,
 `quit`, `reboot`/`reset`, `rndseed`, `root`, `setup`, `userconf`, `version`,

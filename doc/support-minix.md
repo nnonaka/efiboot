@@ -4,7 +4,7 @@ MINIX comes from the same tree this bootloader does (netminix), and there are
 two ways in, for two kinds of kernel. A MINIX live image boots to a login
 prompt — see Verified below.
 
-See [README.md](../README.md) for the build and its options.
+See [build.md](build.md) for the build and its options.
 
 ## Reading a MINIX disk
 
@@ -71,7 +71,7 @@ or the one named with `dtb`, or the synthetic `netbsd,generic-acpi` tree
 with ACPI instead.
 
 That is an aarch64/arm path, and this packaging has no such target yet (see
-Known limits in [README.md](../README.md)), so on bootx64 or bootia32 the
+Known limits in [packaging.md](packaging.md)), so on bootx64 or bootia32 the
 file compiles and links but the machine it is for cannot be built here.
 
 ## Verified
@@ -126,7 +126,7 @@ Two things to know when doing that:
 
 The `minix` command is still not exercised: it is for devicetree platforms,
 which this packaging cannot build (see Known limits in
-[README.md](../README.md)). It is vendored unmodified.
+[packaging.md](packaging.md)). It is vendored unmodified.
 
 Also verified: `EFIBOOT_FDT=yes EFIBOOT_MINIX=yes` builds clean on both
 targets, as does `EFIBOOT_ACPI=no EFIBOOT_MULTIBOOT2=no`.

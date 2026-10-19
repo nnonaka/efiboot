@@ -123,7 +123,7 @@
  *
  * Big-endian hosts: e2fs_iload()/e2fs_cgload() byteswap whole structures, so
  * the clamped and per-descriptor copies below would need their own loops
- * there.  This tree is x86 only (see README.md).
+ * there.  This tree is x86 only (see doc/packaging.md).
  */
 
 #include <sys/param.h>

@@ -2,7 +2,7 @@
 
 Kernels from 12 onwards, their modules, and the UFS slices and ZFS pools they
 live on. Both knobs are bootx64 only — the build refuses `yes` on bootia32 —
-and [README.md](../README.md) has the build itself.
+and [build.md](build.md) has the build itself.
 
 ## Booting FreeBSD
 

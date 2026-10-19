@@ -106,7 +106,7 @@ endif
 ifdef EFIBOOT_NET
 $(error EFIBOOT_NET is gone: DHCP and TFTP are always the firmware's \
     (EFI_PXE_BASE_CODE) and libsa's IP stack is not built.  See the \
-    networking section of README.md)
+    networking section of doc/packaging.md)
 endif
 PROG_SRCS	+= $(EFIBOOT_SRCS.net)
 

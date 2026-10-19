@@ -2,7 +2,7 @@
 
 An x86-64 `bzImage` and an initrd, through the 64-bit boot protocol.
 `EFIBOOT_LINUX` is bootx64 only — the build refuses `yes` on bootia32 — and
-[README.md](../README.md) has the build itself.
+[build.md](build.md) has the build itself.
 
 ## Booting Linux
 

@@ -25,7 +25,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 This covers the files written for this packaging: the build (Makefile,
 mk/), the local sources in src/ that were written here, tools/, tests/,
-doc/, patches/ and this README.
+doc/, patches/ and the README.
 
 It does not cover the vendored code, which keeps the licence it came
 with.  sys/ and common/ are NetBSD, two- and three-clause BSD; the gnu-efi
@@ -38,4 +38,4 @@ two-clause BSD except for the parts under freebsd/sys/cddl, which are
 CDDL.  Six files in src/ -- conf.c, devopen.c, efiblock.c, efinet_pxe.c,
 ext2fs.c and prompt.c -- are copies of NetBSD sources with local changes,
 and keep the copyright notices they came with; their head comments say
-which file each one is a copy of.  See the "Licence" section of README.md.
+which file each one is a copy of.  See doc/licence.md.
