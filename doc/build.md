@@ -67,7 +67,30 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | `CC`/`LD`/`AR`/`OBJCOPY`/`OBJDUMP`, `CROSS_COMPILE` | host tools | toolchain |
 | `GNU_EFI_REPO` | GitHub URL | where `make update-gnu-efi` fetches from |
 
-`make help` prints the current configuration. The defaults for `bootx64` are the
+`make help` prints the current configuration.
+
+### Changing a knob in a directory that was already built
+
+It cleans itself. make cannot see that a `-D` changed, so a second build
+with different options in the same directory used to mix objects compiled
+both ways — the link would fail on a symbol whose source is no longer in
+the list (`EFIBOOT_FDT=yes` and back was the way to see it), or worse,
+succeed with a stale object in it. The options are now recorded in
+`$(O)/.config` and compared while the makefile is read, before any rule
+runs:
+
+```
+$ make EFIBOOT_FDT=yes
+  CONFIG  options changed, cleaning build/bootx64
+          was: TARGET=bootx64 ACPI=yes ... FDT=no ...
+          now: TARGET=bootx64 ACPI=yes ... FDT=yes ...
+```
+
+With the options unchanged, nothing is cleaned and the build is as
+incremental as ever. `make config` prints what is recorded against what is
+current, and `make reconfig` does the comparison on its own. Separate `O=`
+directories keep their own record, so building several configurations side
+by side still works. The defaults for `bootx64` are the
 same ones `sys/stand/efiboot/bootx64/Makefile` uses in the netminix build:
 ACPI + multiboot2, no FDT.
 
@@ -120,5 +143,7 @@ compat/                  the three sysroot headers gnu-efi expects
 sys/stand/efiboot/       the bootloader (all arches, including the upstream
                          Makefiles, kept for reference — they are not used)
 sys/{lib,external,arch,sys,...}, common/   the vendored dependencies
-build/<target>/          objects, archives, vers.c, the .efi, the ESP
+build/<target>/          objects, archives, vers.c, the .efi, the ESP,
+                         and .config: the options it was built with,
+                         and .config: the options it was built with
 ```

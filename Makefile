@@ -61,6 +61,45 @@ endif
 include mk/sources.mk
 include mk/$(TARGET).mk
 
+#
+#	The configuration this output directory was built with.  make cannot
+#	see that a -D changed, so a build with different knobs in the same
+#	directory used to mix objects: the link would then fail on symbols
+#	whose source is no longer in the list (EFIBOOT_FDT=yes and back was
+#	the way to see it), or worse, succeed with a stale object in it.
+#
+#	So the knobs are recorded in $(O)/.config and compared here, while
+#	the makefile is being read and before any rule has run.  Different
+#	from last time: the directory goes, and the build starts fresh.
+#	"make config" shows what is recorded; "make reconfig" does the check
+#	on its own.
+#
+CONFIG_SIG	= TARGET=$(TARGET) ACPI=$(EFIBOOT_ACPI) \
+		  MULTIBOOT2=$(EFIBOOT_MULTIBOOT2) FDT=$(EFIBOOT_FDT) \
+		  MINIX=$(EFIBOOT_MINIX) FREEBSD=$(EFIBOOT_FREEBSD) \
+		  ZFS=$(EFIBOOT_ZFS) LINUX=$(EFIBOOT_LINUX) \
+		  LUA=$(EFIBOOT_LUA) TIMEOUT=$(EFIBOOT_TIMEOUT) \
+		  DEBUG=$(EFIBOOT_DEBUG) WERROR=$(WERROR) \
+		  CC=$(CC) CROSS=$(CROSS_COMPILE)
+CONFIG_FILE	= $(O)/.config
+
+#	Not for the targets that are about to remove the directory anyway,
+#	and not for the ones that do not build (help, sync, the updates).
+CONFIG_SKIP	= clean cleandir distclean help sync update-gnu-efi \
+		  update-freebsd-zfs update-lua config
+ifeq ($(filter $(CONFIG_SKIP),$(MAKECMDGOALS)),)
+CONFIG_OLD	:= $(shell cat $(CONFIG_FILE) 2>/dev/null)
+ifneq ($(CONFIG_OLD),)
+ifneq ($(CONFIG_OLD),$(CONFIG_SIG))
+$(info   CONFIG  options changed, cleaning $(O))
+$(info           was: $(CONFIG_OLD))
+$(info           now: $(CONFIG_SIG))
+$(shell rm -rf $(O))
+endif
+endif
+$(shell mkdir -p $(O) && printf '%s\n' '$(CONFIG_SIG)' > $(CONFIG_FILE))
+endif
+
 LDSCRIPT	= $(GNUEFI)/gnuefi/elf_$(GNUEFIARCH)_efi.lds
 # This build's own version, not $(EFI)/version -- see src/version.
 VERSIONFILE	= src/version
@@ -512,6 +551,14 @@ update-freebsd-zfs:
 update-lua:
 	$(TOPDIR)/tools/update-lua.sh $(FREEBSD_SRC)
 
+#	What this directory was built with, and the check on its own.
+config:
+	@echo "current:   $(CONFIG_SIG)"
+	@echo "recorded:  $$(cat $(CONFIG_FILE) 2>/dev/null || echo '(nothing yet)')"
+
+reconfig:
+	@:		# the comparison above has already run
+
 TARGETS = $(patsubst mk/%.mk,%,$(filter-out mk/sources.mk,$(wildcard mk/*.mk)))
 
 help:
@@ -525,14 +572,15 @@ help:
 	    "EFIBOOT_ZFS=$(EFIBOOT_ZFS) EFIBOOT_LUA=$(EFIBOOT_LUA)"
 	@echo "gnu-efi:   $(shell sed -n 's/^version:[[:space:]]*/version /p' \
 	    $(TOPDIR)/sys/external/bsd/gnu-efi/VERSION 2>/dev/null)"
-	@echo "rules:     all esp qemu clean cleandir sync update-gnu-efi" \
-	    "update-freebsd-zfs update-lua help"
+	@echo "rules:     all esp qemu clean cleandir config reconfig sync" \
+	    "update-gnu-efi update-freebsd-zfs update-lua help"
 ifeq ($(EFIBOOT_LUA),yes)
 	@echo "lua:       $(shell cat $(TOPDIR)/lua/VERSION 2>/dev/null)"
 endif
 	@echo "objects:   $(words $(ALL_OBJS)) in $(O)"
 
-.PHONY: all clean cleandir distclean esp qemu sync update-lua update-gnu-efi \
+.PHONY: all clean cleandir distclean esp qemu config reconfig sync \
+	update-lua update-gnu-efi \
 	update-freebsd-zfs help
 .SUFFIXES:
 .SECONDARY:
