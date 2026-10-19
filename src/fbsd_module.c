@@ -236,6 +236,11 @@ fbsd_modules_load(struct fbsd_kernel *k)
 			return error;
 	}
 
+	/* Whatever "pnpautoload" matched before the boot. */
+	error = fbsd_modules_pending(k);
+	if (error != 0)
+		return error;
+
 	if (!k->zfsroot || fbsd_module_named(k, "zfs.ko"))
 		return 0;
 

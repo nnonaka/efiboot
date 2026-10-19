@@ -123,6 +123,7 @@ rather than replaced.
 | `gpt-writeback [{on\|off}]` | whether booting a `bootonce` partition writes the GPT back the way `gptboot` does. Default `on`; `off` leaves every disk untouched. The only thing here that writes to a disk — see [the write-back](support-freebsd.md#the-write-back-which-is-what-makes-bootonce-mean-once). Also an `efiboot.cfg` key. |
 | `version` (and `ver`) | upstream's output, then what this binary was built from and with — see below. |
 | `lszfs [<pool>[/<dataset>]]`, `bootenv [<name>]` | ZFS pools, datasets and boot environments, with `EFIBOOT_ZFS=yes`. [support-freebsd.md](support-freebsd.md#boot-environments) |
+| `pnpautoload [-v] [<bus>]`, `pnpmatch <bus> compat=<str>` | load the modules a devicetree asks for, with `EFIBOOT_FREEBSD` and `EFIBOOT_FDT`. [support-freebsd.md](support-freebsd.md#pnpautoload) |
 | `set <name>=<value>`, `unset <name>`, `show [<name>]` | the FreeBSD kernel environment — the tunables a FreeBSD kernel is handed. `show` says where each came from. [support-freebsd.md](support-freebsd.md#the-kernel-environment) has the ordering |
 | `lua [-e <chunk>\|<file>]` | a Lua interpreter, built only with `EFIBOOT_LUA=yes`. `lua=<file>` in `efiboot.cfg` runs a script before the banner. [support-lua.md](support-lua.md) has the API. |
 

@@ -54,10 +54,10 @@ with:
 
 ```
 >> NetBSD/amd64 EFI Boot (x64)
->> Revision 1.4 (Mon Oct 19 09:04:39 UTC 2026)
+>> Revision 1.5 (Mon Oct 19 09:35:58 UTC 2026)
 
 > version
-Version         : 1.4 (Mon Oct 19 09:04:39 UTC 2026) (11.0)
+Version         : 1.5 (Mon Oct 19 09:35:58 UTC 2026) (11.0)
 EFI             : 2.70
 Firmware        : Ubuntu distribution of EDK II (rev 0x10000)
 Config path     : fs0:boot.cfg
@@ -71,7 +71,7 @@ gpt-writeback   : on
 ```
 
 The `...` is upstream's own middle — OS indications, ACPI, SMBIOS, GOP —
-which depends on the firmware rather than on this build. `Revision 1.4` is
+which depends on the firmware rather than on this build. `Revision 1.5` is
 this build's version, from [src/version](src/version), and `Base` is the
 upstream revision it was built from; the two numbers are separate because
 what this tree is — the local sources, the systems it boots — has its own

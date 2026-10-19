@@ -102,7 +102,10 @@ EFIBOOT_SRCS.block	= src/efiblock.c
 EFIBOOT_SRCS.ext2	= src/ext2fs.c
 
 # FreeBSD/amd64 boot support (EFIBOOT_FREEBSD).
+# Only with a devicetree to walk: FreeBSD's pnpautoload is an FDT feature.
+EFIBOOT_SRCS.fbsdpnp	=
 EFIBOOT_SRCS.freebsd	= src/exec_freebsd.c src/fbsd_module.c src/fbsd_moddep.c \
+			  $(EFIBOOT_SRCS.fbsdpnp) \
 			  src/fbsd_conf.c src/freebsd_tramp.S
 
 # Linux/x86-64 boot support (EFIBOOT_LINUX).

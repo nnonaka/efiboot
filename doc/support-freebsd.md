@@ -159,6 +159,43 @@ stands; one without (`/boot/modules`) is taken on the device the kernel came
 from. That is what lets a path list written for a FreeBSD root be used
 unchanged, without naming `hd1a:` in every entry.
 
+#### pnpautoload
+
+A module says which devices it drives in its `MDT_PNP_INFO` metadata, which
+kldxref(8) copies into `linker.hints`; a devicetree says what the machine
+has, in each node's `compatible` property. Matching one against the other
+is what FreeBSD calls `pnpautoload`:
+
+```
+> dtb hd0b:/boot/dtb/board.dtb
+> pnpautoload -v
+pnp: simplebus compat=test,board: no match
+pnp: simplebus compat=vendor,widget -> if_widget.ko
+pnpautoload: 1 module will be loaded at the next boot
+> pnpmatch simplebus compat=vendor,widget
+if_widget.ko
+```
+
+The four buses are the ones FreeBSD's `pnp_buses[]` lists — `simplebus`,
+`ofwbus`, `iicbus`, `spibus` — and a node with `status = "disabled"` is
+skipped, as their walker skips it. The table format is theirs too: `I` and
+`J` for integers that must be equal, `G` and `L` for bounds, `M` for a mask
+over the fields after it, `Z` for a string, `D` for a description, `T` for a
+key that must be present.
+
+**This is a devicetree feature, and only that.** On FreeBSD, `pnp_buses[]`
+is empty unless the loader was built with `LOADER_FDT_SUPPORT`, and their
+EFI loader defines no bus enumeration at all — so `pnpautoload` on an amd64
+`loader.efi` does nothing whatever. The same holds here: it needs
+`EFIBOOT_FDT=yes` and a devicetree, which an x86 machine does not have
+unless one is loaded with `dtb`. Neither loader scans PCI.
+
+One difference from FreeBSD's: the loading waits for the boot.  A module
+goes into the kernel's staging area, which does not exist until there is a
+kernel, where their loader keeps a preload list it can add to at any time.
+So `pnpautoload` decides what to load and says so, and the next `boot`
+loads it — through the same path a `module=` takes, dependencies and all.
+
 ### The kernel environment
 
 A FreeBSD kernel takes its tunables from an environment the loader hands

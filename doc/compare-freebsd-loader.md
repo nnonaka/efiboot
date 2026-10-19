@@ -8,7 +8,7 @@ they actually do differently.
 
 Checked on 2026-10-19 against `/home/nao/work/freebsd/freebsd-src` at
 `3720eae2ba39` (2026-10-03), which calls itself FreeBSD 15.1-STABLE, and
-against this tree at revision 1.4. Both move; a line here that matters to
+against this tree at revision 1.5. Both move; a line here that matters to
 you is worth re-checking in the source named beside it.
 
 ## What loader.efi has and this does not
@@ -16,7 +16,7 @@ you is worth re-checking in the source named beside it.
 | | | where it lives in FreeBSD |
 | --- | --- | --- |
 | An environment of the loader's own | `currdev`, `interpret`, hooks, `include` — variables the loader itself runs on, beyond the kernel environment this tree also keeps ([support-freebsd.md](support-freebsd.md#the-kernel-environment)) | `stand/common/interp.c`, `stand/libsa/environment.c` |
-| Loading modules by PNP match | `pnpautoload`, `pnpmatch`, the bus scans behind them. Dependency resolution and `module_path` are here now ([support-freebsd.md](support-freebsd.md#modules-and-what-they-depend-on)) | `stand/common/pnp.c`, `stand/efi/loader/autoload.c` |
+| Bus enumeration for PNP | `pnpscan` over BIOS PnP, ISA and PCI — i386 only; `stand/efi/` defines no handlers, so neither loader can enumerate a bus on UEFI. `pnpautoload`/`pnpmatch` over devicetree buses are here ([support-freebsd.md](support-freebsd.md#pnpautoload)) | `stand/i386/libi386/`, `stand/common/pnp.c` |
 | GELI | encrypted disks, with the passphrase prompt | `stand/libsa/geli/` |
 | An IP stack of its own | NFS root, its own TFTP and PXE client, `netserver` | `stand/libsa/{net,nfs,tftp,udp,arp}.c` |
 | Forth | ficl, the original loader language, still the default on older branches | `stand/ficl/`, `stand/common/interp_forth.c` |
@@ -94,8 +94,8 @@ way to the kernel.
 | | |
 | --- | --- |
 | FreeBSD 12.1's `BOOTX64.EFI` | 393,216 bytes, read out of the memstick image's ESP directory |
-| this tree, default | 355,192 |
-| this tree, `EFIBOOT_LUA=yes` | 542,593 |
+| this tree, default | 357,915 |
+| this tree, `EFIBOOT_LUA=yes` | 545,828 |
 
 Close enough to call it a wash: the 12.1 image ships a Forth interpreter,
 this one ships a partition prober and three more kernel formats.

@@ -150,6 +150,15 @@ int	 fbsd_module_load(struct fbsd_kernel *, const char *);
 int		fbsd_module_load_path(struct fbsd_kernel *, const char *);
 int		fbsd_module_load_deps(struct fbsd_kernel *, const char *);
 void		fbsd_moddep_reset(void);
+bool		fbsd_modpath_nth(const char *, int, char *, size_t);
+void		fbsd_module_request(const char *);
+int		fbsd_modules_pending(struct fbsd_kernel *);
+
+#if defined(EFIBOOT_FDT)
+/* src/fbsd_pnp.c */
+void		command_pnpautoload(char *);
+void		command_pnpmatch(char *);
+#endif
 int	 fbsd_modules_load(struct fbsd_kernel *);
 bool	 fbsd_module_named(const struct fbsd_kernel *, const char *);
 char	*strdup_sa(const char *);

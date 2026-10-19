@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.4 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.5 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -57,3 +57,11 @@ src/, the systems it can boot -- and not the upstream loader.
 	kernel came from and /boot/modules beside it.  An entry naming no
 	device ("/boot/modules") is taken on the device the kernel came
 	from, so a path list written for a FreeBSD root needs no changes.
+1.5:	"pnpautoload" and "pnpmatch", with EFIBOOT_FREEBSD and EFIBOOT_FDT:
+	the modules a devicetree asks for, matched against the MDT_PNP_INFO
+	tables kldxref puts in linker.hints, over the four buses FreeBSD's
+	pnp_buses[] lists.  As there, it is a devicetree feature and nothing
+	else -- their EFI loader enumerates no buses at all, so pnpautoload
+	on an amd64 loader.efi does nothing.  What is matched is loaded at
+	the next boot rather than at once, since a module needs a kernel's
+	staging area to go into.

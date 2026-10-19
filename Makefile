@@ -128,6 +128,12 @@ endif
 #	FreeBSD's liblua directory supplies luaconf.local.h (which its own
 #	luaconf.h includes) along with float.h, math.h and locale.h.  Both
 #	directories are on the include path for these objects only.
+#	pnpautoload needs both a FreeBSD kernel to load modules for and a
+#	devicetree to find them from, as it does on FreeBSD.
+ifeq ($(EFIBOOT_FREEBSD)$(EFIBOOT_FDT),yesyes)
+EFIBOOT_SRCS.fbsdpnp = src/fbsd_pnp.c
+endif
+
 ifeq ($(EFIBOOT_LUA),yes)
 PROG_SRCS	+= $(EFIBOOT_SRCS.lua)
 LUA_OBJS	 = $(call toobj,$(EFIBOOT_SRCS.lua))

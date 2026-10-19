@@ -57,6 +57,9 @@
 #ifdef EFIBOOT_ZFS
 #include "zfs/efizfs.h"
 #endif
+#ifdef EFIBOOT_FREEBSD
+#include "efifreebsd.h"
+#endif
 
 #include <lib/libsa/net.h>
 #include <sys/syslimits.h>
@@ -158,6 +161,10 @@ static const struct boot_command local_commands[] = {
 #ifdef EFIBOOT_ZFS
 	{ "lszfs",	command_lszfs,		"lszfs [<pool>[/<dataset>]]" },
 	{ "bootenv",	command_bootenv,	"bootenv [<name>]" },
+#endif
+#if defined(EFIBOOT_FREEBSD) && defined(EFIBOOT_FDT)
+	{ "pnpautoload", command_pnpautoload,	"pnpautoload [-v] [<bus>]" },
+	{ "pnpmatch",	command_pnpmatch,	"pnpmatch <bus> compat=<str>" },
 #endif
 #ifdef EFIBOOT_LUA
 	{ "lua",	command_lua,		"lua [-e <chunk>|<file>]" },

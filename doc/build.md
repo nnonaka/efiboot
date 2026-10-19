@@ -54,7 +54,7 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | `O` | `build/$(TARGET)` | object/output directory |
 | `EFIBOOT_ACPI` | `yes` | ACPI boot support |
 | `EFIBOOT_MULTIBOOT2` | `yes` | multiboot2 kernels (`exec_multiboot2.c`) |
-| `EFIBOOT_FDT` | `no` | devicetree support (`efifdt.c`, `overlay.c`, libfdt) |
+| `EFIBOOT_FDT` | `no` | devicetree support (`efifdt.c`, `overlay.c`, libfdt); with `EFIBOOT_FREEBSD` it also brings `pnpautoload` |
 | `EFIBOOT_FREEBSD` | `yes` (bootx64) | boot FreeBSD/amd64 kernels as well; `no` on bootia32 |
 | `EFIBOOT_ZFS` | `yes` (bootx64) | read ZFS pools (`zfs:pool/dataset:/path`); `no` on bootia32 |
 | `EFIBOOT_LINUX` | `yes` (bootx64) | boot Linux/x86-64 kernels as well; `no` on bootia32 |

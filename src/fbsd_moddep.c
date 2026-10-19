@@ -366,27 +366,41 @@ fbsd_modpath_entry(const char *kernel, const char *entry, size_t len,
  * one, else the kernel's own directory and /boot/modules beside it.  Each
  * call hands back one entry; "n" counts from zero.
  */
-static bool
-fbsd_modpath_nth(struct fbsd_kernel *k, int n, char *buf, size_t buflen)
+bool
+fbsd_modpath_nth(const char *kernel, int n, char *buf, size_t buflen)
 {
-	const char *path, *cp, *ep;
-	const char *slash;
+	char dev[PATH_MAX];
+	const char *path, *cp, *ep, *slash;
 	int i;
+
+	/*
+	 * Without a kernel -- "pnpmatch" at the prompt, before anything is
+	 * booted -- there is no directory to start from, so the default
+	 * device stands in for the one the kernel would have come from.
+	 */
+	if (kernel == NULL || *kernel == '\0') {
+		const char *defdev = get_default_device();
+
+		if (defdev == NULL || *defdev == '\0')
+			return false;
+		snprintf(dev, sizeof(dev), "%s:/boot/kernel/kernel", defdev);
+		kernel = dev;
+	}
 
 	path = kenv_get("module_path");
 	if (path == NULL) {
-		slash = strrchr(k->name, '/');
+		slash = strrchr(kernel, '/');
 		if (slash == NULL)
 			return false;
 		if (n == 0) {
-			if ((size_t)(slash - k->name) >= buflen)
+			if ((size_t)(slash - kernel) >= buflen)
 				return false;
-			memcpy(buf, k->name, (size_t)(slash - k->name));
-			buf[slash - k->name] = '\0';
+			memcpy(buf, kernel, (size_t)(slash - kernel));
+			buf[slash - kernel] = '\0';
 			return true;
 		}
 		if (n == 1)
-			return fbsd_modpath_entry(k->name, "/boot/modules",
+			return fbsd_modpath_entry(kernel, "/boot/modules",
 			    sizeof("/boot/modules") - 1, buf, buflen);
 		return false;
 	}
@@ -396,7 +410,7 @@ fbsd_modpath_nth(struct fbsd_kernel *k, int n, char *buf, size_t buflen)
 		while (*ep != '\0' && *ep != ';')
 			ep++;
 		if (i == n)
-			return fbsd_modpath_entry(k->name, cp,
+			return fbsd_modpath_entry(kernel, cp,
 			    (size_t)(ep - cp), buf, buflen);
 		if (*ep == ';')
 			ep++;
@@ -420,7 +434,7 @@ fbsd_moddep_load(struct fbsd_kernel *k, const char *modname, int depth)
 
 	/* The first directory in module_path that has it. */
 	path[0] = '\0';
-	for (n = 0; fbsd_modpath_nth(k, n, dir, sizeof(dir)); n++) {
+	for (n = 0; fbsd_modpath_nth(k->name, n, dir, sizeof(dir)); n++) {
 		if (!fbsd_hints_lookup(dir, modname, file, sizeof(file)))
 			snprintf(file, sizeof(file), "%s.ko", modname);
 
@@ -489,6 +503,49 @@ fbsd_module_load_path(struct fbsd_kernel *k, const char *path)
 		return error;
 
 	fbsd_moddep_walk(k, &k->mod[nmod], 0);
+
+	return 0;
+}
+
+/*
+ * What "pnpautoload" asked for at the prompt.  Modules are loaded into the
+ * kernel's staging area, which does not exist until a boot is under way, so
+ * the command records names and fbsd_modules_load() loads them -- the same
+ * shape as upstream's "load" for NetBSD modules.
+ */
+#define FBSD_MAXPENDING	32
+
+static char	fbsd_pending[FBSD_MAXPENDING][64];
+static int	fbsd_npending;
+
+void
+fbsd_module_request(const char *modname)
+{
+	int i;
+
+	for (i = 0; i < fbsd_npending; i++)
+		if (strcmp(fbsd_pending[i], modname) == 0)
+			return;
+
+	if (fbsd_npending == FBSD_MAXPENDING) {
+		printf("boot: too many modules requested\n");
+		return;
+	}
+
+	strlcpy(fbsd_pending[fbsd_npending++], modname,
+	    sizeof(fbsd_pending[0]));
+}
+
+int
+fbsd_modules_pending(struct fbsd_kernel *k)
+{
+	int i, error;
+
+	for (i = 0; i < fbsd_npending; i++) {
+		error = fbsd_moddep_load(k, fbsd_pending[i], 0);
+		if (error != 0)
+			return error;
+	}
 
 	return 0;
 }
