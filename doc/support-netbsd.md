@@ -29,13 +29,60 @@ selected), `MODULELIST` (what `load` asked for), `USERCONFCOMMANDS` (what
 | `net0:` | TFTP, through the firmware's `EFI_PXE_BASE_CODE` (see [packaging.md](packaging.md#networking-the-firmwares-job)) |
 | `zfs:` | a ZFS pool (see [support-freebsd.md](support-freebsd.md)) |
 
-`boot.cfg` on any of those is parsed by libsa's `bootcfg.c` exactly as
-upstream parses it — `menu=`, `default=`, `timeout=`, `banner=`, `userconf=`
-— and the countdown and menu come from `bootmenu.c`. Where it is *looked for*
-differs: next to the loader first, then the root of the loader's file system
-(upstream's only candidate), then the device the kernel is expected on, which
-is where an installation keeps it. See
-[where the configuration comes from](commands.md#where-the-configuration-comes-from). The commands are the vendored
+## Configuration: boot.cfg is still yours
+
+A NetBSD or MINIX machine reads `boot.cfg` exactly as it always has. It is
+parsed by libsa's `bootcfg.c` just as upstream parses it — `menu=`,
+`default=`, `timeout=`, `banner=`, `userconf=`, `load=` — and the countdown
+and menu come from `bootmenu.c`. Two things differ.
+
+**It is read second.** `efiboot.cfg` comes first and holds what belongs to
+the loader rather than to NetBSD, so that a machine booting FreeBSD or Linux
+has somewhere to put its settings:
+
+`efiboot.cfg`:
+
+```
+consdev=com0,115200
+timeout=10
+show-ps-menu=on
+gpt-writeback=on
+```
+
+`boot.cfg`, unchanged from what NetBSD has always wanted there:
+
+```
+menu=NetBSD:boot netbsd
+menu=Single user:boot netbsd -s
+menu=Drop to prompt:prompt
+default=1
+timeout=5
+```
+
+Both files are optional, and a NetBSD installation that has only `boot.cfg`
+behaves as it did before the two were separated: `boot.cfg`'s own `timeout=`
+wins over `efiboot.cfg`'s, being the more specific, and its `menu=` entries
+are the menu. The loader says which files it read:
+
+```
+boot: config fs0:efiboot.cfg
+boot: config hd0a:boot.cfg
+```
+
+`show-ps-menu`, `gpt-writeback` and `lua` used to be `boot.cfg` keys here. A
+`boot.cfg` that still has one keeps working and says where it belongs now.
+`consdev` is worth moving: in `boot.cfg` it is inert — upstream only reads
+that value in the i386 biosboot — while in `efiboot.cfg` it selects the
+console.
+
+**Where either is looked for.** Next to the loader first, then the root of
+the loader's file system (upstream's only candidate), then the device the
+kernel is expected on, which is where an installation keeps `boot.cfg`. See
+[where the configuration comes from](commands.md#where-the-configuration-comes-from).
+
+## The commands
+
+The commands are the vendored
 `boot.c` table: `boot`, `consdev`, `dev`, `devpath`, `efivar`, `fs`/`initrd`,
 `gop`, `load`/`load_mods`/`unload`/`modules`, `ls`, `mem`, `memmap`, `menu`,
 `quit`, `reboot`/`reset`, `rndseed`, `root`, `setup`, `userconf`, `version`,
@@ -201,11 +248,11 @@ show-ps-menu			says which it is
 ```
 
 The default is `on`. `off` restores upstream's countdown through `netbsd`,
-`netbsd.gz`, `onetbsd` and the rest. Reading that line out of `boot.cfg`
-meant taking over the key callback `perform_bootcfg()` is given, which until
-now was `bootmenu.c`'s own; [src/bootcfg.c](../src/bootcfg.c) has a copy of
-it — three keys, `load`, `userconf` and `dtoverlay` — plus this one, and says
-so where a `make sync` will be read.
+`netbsd.gz`, `onetbsd` and the rest. It is an `efiboot.cfg` setting because
+it is about this loader, not about a NetBSD boot;
+[src/bootcfg.c](../src/bootcfg.c) parses that file itself, with a
+`key=value` parser of its own rather than `perform_bootcfg()`, which resets
+the menu state every time it is called.
 
 The commands live in [src/lspart.c](../src/lspart.c) and
 [src/psmenu.c](../src/psmenu.c). `boot.c`'s command
