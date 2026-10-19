@@ -181,9 +181,45 @@ each entry boots, and the arguments it cannot know — Linux normally wants a
 `root=`, MINIX a `rootdevname=` — are in
 [ps-menu](doc/support-netbsd.md#ps-menu).
 
+## The one thing here that writes to a disk
+
+`ps-menu` takes its default from the GPT boot attributes by FreeBSD
+`gptboot`'s rule, and, like `gptboot`, it writes them back — which is the
+only disk write anywhere in this tree. Without the write-back, `bootonce`
+would mean "boot this until someone clears it":
+
+| | when | what it writes |
+| --- | --- | --- |
+| 1 | about to boot an entry that has `bootonce` | clears its `bootme`, so a boot that never comes back leaves `bootonce` standing alone |
+| 2 | a boot is starting | a partition with `bootonce` and neither `bootme` nor `bootfailed` was tried and did not come back: clear `bootonce`, set `bootfailed` |
+| 3 | the kernel could not be loaded | `bootfailed` set, `bootonce` cleared, there and then |
+
+After a boot that came up, exactly one partition has `bootonce` and not
+`bootme` — which is how FreeBSD's `/etc/rc.d/gptboot` knows which one it was
+booted from. A disk with none of these bits set, which is every ordinary
+installation, is never written to at all.
+
+```
+> gpt-writeback off		# or gpt-writeback=off in boot.cfg
+> gpt-writeback
+gpt-writeback is off
+```
+
+turns it off: the attributes are still read and shown, nothing is written,
+and `bootonce` keeps its old meaning.
+
+[src/gptwrite.c](src/gptwrite.c) is deliberately narrow about it — only the
+two blocks that have to change, in both GPTs; the table verified the way
+`gptboot` verifies it (signature, revision, `hdr_lba_self`, entry size, both
+CRCs) and left alone if it does not already check out, as is a read-only or
+absent medium; the entry found by its own GUID rather than by index, with
+its type GUID checked too. [The write-back](doc/support-freebsd.md#the-write-back-which-is-what-makes-bootonce-mean-once)
+has the rest, including what happens if a write fails half way.
+
 ## Layout
 
 ```
+LICENCE                  two-clause BSD, for what was written here
 Makefile                 the build
 mk/sources.mk            source lists (mirrors Makefile.efiboot and the libsa/
                          libkern/libz/libgnuefi object lists)
