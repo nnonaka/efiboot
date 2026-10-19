@@ -46,7 +46,7 @@ hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  bootme
 | `lszfs`, `bootenv`, `reloadbe`, `nvstore` | ZFS pools and datasets, and the boot environments under `<pool>/ROOT` — `bootfs` is the default, a `bootonce` is taken when it boots, and a pool shows up in `ps-menu` |
 | `set`, `unset`, `show` | the FreeBSD kernel environment — what `loader.conf` sets, readable and changeable before the boot |
 | `version` | upstream's, plus what this binary was built from and with |
-| `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes`. With it, a `/boot/lua/loader.lua` draws the menu, the way FreeBSD's does |
+| `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes`. With it, a `/boot/lua/loader.lua` draws the menu and a `config.lua` reads `/boot/loader.conf`, the way FreeBSD's do |
 
 Every knob that decides what a `bootx64.efi` can do is a compile-time one,
 so `version` says which ones this binary has, under the banner it boots

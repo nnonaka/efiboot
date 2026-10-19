@@ -31,6 +31,7 @@
  *	loader.boot(dev)		boot it, as ps-menu would
  *	loader.clear()			clear the screen
  *	loader.dofile(path)		run another script, return its value
+ *	loader.readfile(path)		a file as a string, or nil
  *	loader.bootenvs()		the ZFS boot environments, with
  *					EFIBOOT_ZFS: {pool, name, bootfs,
  *					bootonce}
@@ -438,6 +439,40 @@ lua_loader_boot(lua_State *L)
 }
 
 /*
+ * loader.readfile(path) -- a file as a string, or nil.  config.lua reads
+ * loader.conf with it; FreeBSD's Lua has io.open for this, which this build
+ * does not (no io library), so the one thing it was wanted for is a
+ * binding.
+ */
+static int
+lua_loader_readfile(lua_State *L)
+{
+	const char *path = luaL_checkstring(L, 1);
+	luaL_Buffer b;
+	char chunk[1024];
+	ssize_t n;
+	int fd;
+
+	fd = open(path, 0);
+	if (fd < 0) {
+		lua_pushnil(L);
+		return 1;
+	}
+
+	luaL_buffinit(L, &b);
+	for (;;) {
+		n = read(fd, chunk, sizeof(chunk));
+		if (n <= 0)
+			break;
+		luaL_addlstring(&b, chunk, (size_t)n);
+	}
+	(void)close(fd);
+	luaL_pushresult(&b);
+
+	return 1;
+}
+
+/*
  * loader.dofile(path) -- run another script and hand back what it returns,
  * so that a menu can be split into modules the way FreeBSD's /boot/lua is.
  * Lua's own require() needs a package searcher and an io library; this is
@@ -506,6 +541,7 @@ static const luaL_Reg loader_lib[] = {
 #endif
 	{ "clear",	lua_loader_clear },
 	{ "dofile",	lua_loader_dofile },
+	{ "readfile",	lua_loader_readfile },
 	{ "version",	lua_loader_version },
 	{ "partitions",	lua_loader_partitions },
 	{ "ls",		lua_loader_ls },

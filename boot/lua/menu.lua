@@ -16,6 +16,8 @@
 
 local menu = {}
 
+local config, configdev = nil, nil	-- loader.conf, read on the first draw
+
 -- No table library in this build, so these two are by hand.
 local function join(t, sep)
 	local s = ""
@@ -113,6 +115,24 @@ local function bootenvs()
 	return #loader.bootenvs()
 end
 
+--
+-- What /boot/loader.conf says, if there is one: FreeBSD keeps the menu's
+-- timeout, the kernel to boot and the modules to preload in that file, and
+-- config.lua reads it the way theirs does.
+--
+function menu.config(dev)
+	if menu.dir == nil or dev == nil then
+		return nil
+	end
+	if config == nil or configdev ~= dev then
+		config = loader.dofile(menu.dir .. "config.lua")
+		configdev = dev
+		config.load(dev)
+	end
+
+	return config
+end
+
 function menu.draw(list, default, seconds)
 	local v = loader.version()
 
@@ -126,6 +146,24 @@ function menu.draw(list, default, seconds)
 	end
 
 	loader.printf("\n   %s\n", list[default].command)
+
+	--
+	-- What loader.conf asks for, when there is one: the kernel it names
+	-- and the modules it will preload.  Shown, not chosen -- the loading
+	-- is the C side's, in src/fbsd_conf.c.
+	--
+	local cfg = menu.config(list[default].dev)
+	if cfg ~= nil then
+		local ks = cfg.kernels()
+
+		if #ks > 0 then
+			loader.printf("   kernel:  %s\n", join(ks, " "))
+		end
+		if #cfg.modules > 0 then
+			loader.printf("   modules: %s\n",
+			    join(cfg.modules, " "))
+		end
+	end
 	if bootenvs() > 0 then
 		loader.printf("\n   B. boot environments (%d)\n", bootenvs())
 	end
@@ -145,13 +183,26 @@ end
 --
 function menu.run(timeout)
 	local list, default = menu.entries()
+	local cfg = #list > 0 and menu.config(list[default].dev) or nil
+
+	local wait = false		-- autoboot_delay="NO": no countdown
+
+	if cfg ~= nil then
+		local d = cfg.delay()
+
+		if d ~= nil and d >= 0 then
+			timeout = d		-- autoboot_delay=N
+		elseif d ~= nil then
+			timeout, wait = 86400, true
+		end
+	end
 
 	if #list == 0 then
 		return false
 	end
 
 	for left = timeout, 0, -1 do
-		menu.draw(list, default, left)
+		menu.draw(list, default, not wait and left or nil)
 
 		local key = loader.getkey(1)
 		local n = tonumber(key)

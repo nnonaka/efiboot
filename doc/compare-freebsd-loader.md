@@ -20,9 +20,9 @@ you is worth re-checking in the source named beside it.
 | GELI | encrypted disks, with the passphrase prompt | `stand/libsa/geli/` |
 | An IP stack of its own | NFS root, its own TFTP and PXE client, `netserver` | `stand/libsa/{net,nfs,tftp,udp,arp}.c` |
 | Forth | ficl, the original loader language, still the default on older branches | `stand/ficl/`, `stand/common/interp_forth.c` |
-| A much larger Lua | `config.lua`, `password.lua`, hooks, boot-environment menus, the brand and logo drawers | `stand/lua/` |
+| A much larger Lua | `password.lua`, hooks, the brand and logo drawers | `stand/lua/` |
 | Graphics | PNG logo through pnglite, teken terminal emulation, `loadfont`, `vbe`/`uga` modes | `stand/common/gfx_fb.c`, `stand/efi/loader/framebuffer.c` |
-| The rest of their Lua | `config.lua` reading `loader.conf` in Lua, `password.lua`, hooks, the brand and logo drawers. A boot-environment submenu is here ([support-lua.md](support-lua.md#the-boot-environment-submenu)), as is the machinery under it | `stand/lua/` |
+| The rest of their Lua | `password.lua`, hooks, the brand and logo drawers. A boot-environment submenu is here ([support-lua.md](support-lua.md#the-boot-environment-submenu)), as is `config.lua` reading `loader.conf` ([support-lua.md](support-lua.md#loaderconf-read-in-lua)) and the machinery under both | `stand/lua/` |
 | Chainloading | `chain` — load and start another `.efi` | `stand/efi/loader/main.c` |
 | More commands | `nvstore`, `lsefi`, `map-vdisk`, `install`, `more`, `read`, `sysinfo` | `stand/common/`, `stand/efi/loader/` |
 | Xen | multiboot2 for dom0 | `stand/efi/loader/arch/amd64/multiboot2.c` |

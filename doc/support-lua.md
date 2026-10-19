@@ -50,6 +50,7 @@ The base and string libraries, and a `loader` table:
 | `loader.boot(dev)` | boot it as `ps-menu` would: modules, multiboot2, GPT write-back. Does not return unless it failed |
 | `loader.clear()` | clear the screen (the firmware's own, not escape sequences) |
 | `loader.dofile(path)` | run another script and return its value — what `menu.lua` is loaded with |
+| `loader.readfile(path)` | a whole file as a string, or nil — what `config.lua` reads `loader.conf` with, there being no `io` |
 | `loader.bootenvs()` | with `EFIBOOT_ZFS`, the ZFS boot environments: `{pool, name, bootfs, bootonce}` |
 | `loader.version()` | `{name, rev, kernrev}` |
 | `loader.getkey(seconds)` | one keystroke, `""` on timeout |
@@ -75,6 +76,8 @@ reaches.
 There is no `io`, no `os`, no `math` and no `coroutine` either — FreeBSD
 leaves those out of its loader as well, and each is weight in an `.efi`.
 `math` would have little to say here in any case, for the reason below.
+Reading a file is the one thing `io` was wanted for, and that is
+`loader.readfile()`.
 
 A script is a convenience, not a security boundary: everything `lua` can do
 can already be typed at the prompt.
@@ -90,6 +93,7 @@ in [boot/lua/](../boot/lua):
 | `boot/lua/loader.lua` | the entry point: find `menu.lua` beside it, run the menu |
 | `boot/lua/menu.lua` | the entries, the drawing, the countdown, the booting |
 | `boot/lua/bootenv.lua` | the boot-environment submenu, with `EFIBOOT_ZFS` |
+| `boot/lua/config.lua` | `/boot/loader.conf`, read in Lua |
 
 ```
    NetBSD/amd64 EFI Boot (x64)
@@ -165,6 +169,72 @@ taken exactly as it would be at the prompt
 `menu.lua` only when it is asked for — the entries come from
 `loader.bootenvs()`.
 
+### loader.conf, read in Lua
+
+FreeBSD's loader keeps everything in `/boot/loader.conf`: the kernel to
+boot, the modules to preload, the menu's timeout. `stand/lua/config.lua`
+parses it, and [boot/lua/config.lua](../boot/lua/config.lua) parses it the
+same way here — the same syntax, the same files, in the same order.
+
+```
+   NetBSD/amd64 EFI Boot (x64)
+   Revision 1.8 (Mon Oct 19 11:31:27 UTC 2026)
+
+   -> 1. zfs    zroot/ROOT/default FreeBSD  bootfs
+
+   bootenv zroot/ROOT/default
+   kernel:  kernel
+   modules: hostuuid entropy_cache zfs
+
+   B. boot environments (1)
+
+   1-1 to choose, RETURN to boot, any other key for the prompt   10s
+```
+
+What it reads, on the device the default entry would boot from — `zfs:` for
+a pool, `hd1a:` for a partition — because `loader.conf` belongs to the
+system being booted, not to the loader:
+
+| | |
+| --- | --- |
+| 1 | `/boot/defaults/loader.conf`, the installed defaults |
+| 2 | everything its `loader_conf_files` names, in order |
+| 3 | `/boot/loader.conf` and `/boot/loader.conf.local`, for installations with no defaults file |
+
+A file named twice is read once. On a FreeBSD installation step 1 is what
+sets `loader_conf_files` in the first place, which is how `loader.conf.local`
+and the files a package drops in are found.
+
+The syntax is theirs: `name="value"`, `name=value`, `name+=value` to append,
+`#` to end of line a comment.
+
+What the menu does with it:
+
+| | |
+| --- | --- |
+| `autoboot_delay` | the countdown. `"NO"` waits for a key, with no countdown shown, as theirs does |
+| `kernel`, `kernels` | shown on the `kernel:` line |
+| `<module>_load="YES"` | shown on the `modules:` line |
+
+and the rest stays in `config.vars` for a script to read. Those are kernel
+tunables, and they reach the kernel through the C side, which reads the same
+file when a FreeBSD kernel is booted and turns it into the kernel
+environment ([support-freebsd.md](support-freebsd.md)). **Lua shows what
+`loader.conf` says; C acts on it.** The two read the file separately and
+neither depends on the other, so a build without Lua loads exactly the same
+modules.
+
+```lua
+-- what would be preloaded, from a script of your own
+local config = loader.dofile("/boot/lua/config.lua")
+
+config.load(loader.bootdev())
+for _, m in ipairs(config.modules) do
+    loader.printf("%s\n", m)
+end
+loader.printf("delay %s\n", tostring(config.delay()))
+```
+
 ### What the menu is made of
 
 It is deliberately small, and all of it is in Lua:
@@ -180,7 +250,9 @@ It is deliberately small, and all of it is in Lua:
   `->`;
 * booting is `loader.boot(dev)`, which goes through `ps-menu`'s own path, so
   modules are loaded for MINIX and the GPT write-back happens exactly as it
-  would have.
+  would have;
+* `loader.conf` is read in Lua, by `config.lua`, and only to show what it
+  says — nothing the menu displays from it changes what is loaded.
 
 So the script decides what the menu looks like and what it offers; the
 loader keeps the knowledge of how a system is booted. Rewriting

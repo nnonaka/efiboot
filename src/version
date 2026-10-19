@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.8 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.9 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -85,3 +85,14 @@ src/, the systems it can boot -- and not the upstream loader.
 	from a new loader.bootenvs() binding.  A ZFS pool now appears in the
 	Lua menu as well as the built-in one, which it did not before: a
 	pool is not a partition, and the Lua menu had only partitions.
+1.9:	config.lua: /boot/loader.conf read in Lua too, the way FreeBSD's
+	stand/lua/config.lua reads it -- their syntax, and their order of
+	files, which is /boot/defaults/loader.conf first and then whatever
+	its loader_conf_files names.  The menu takes its countdown from
+	autoboot_delay, waiting for a key on "NO" as theirs does, and shows
+	the kernel and the modules the file asks for.  Only shows them: the
+	loading is still C's, in src/fbsd_conf.c, and a build without Lua
+	loads exactly the same modules.  The file is read on the device the
+	entry would boot from, which is where loader.conf belongs, and
+	reading one at all needs the new loader.readfile() binding, there
+	being no io library here.
