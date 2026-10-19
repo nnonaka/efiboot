@@ -76,13 +76,37 @@ what this tree is — the local sources, the systems it boots — has its own
 history. The last two lines are state rather than build facts: `boot.cfg` or
 the prompt may have turned either off.
 
-Configuration comes in two files. `efiboot.cfg` is this loader's own —
-console, countdown, `show-ps-menu`, `gpt-writeback`, `lua` — and is always
-read. `boot.cfg` is NetBSD's, and is read after it only when NetBSD or MINIX
-is what the machine boots, since nothing in it is about FreeBSD or Linux.
-Both are looked for in three places rather than upstream's one: next to the
-loader, at the root of its file system, and on the device the kernel is
-expected on. [doc/commands.md](doc/commands.md) has all of this in full.
+## Configuration, in two files
+
+`efiboot.cfg` is this loader's own, and is always read:
+
+```
+# efiboot.cfg -- one setting per line, # to end of line is a comment
+consdev=com0,115200	# the loader's console
+timeout=10		# its countdown
+show-ps-menu=on		# offer the disks when there is no menu to show
+gpt-writeback=on	# write bootonce back, as FreeBSD's gptboot does
+lua=fs0:\boot\lua\loader.lua
+```
+
+Comments may follow a value, as above. `lua=` needs `EFIBOOT_LUA=yes`; a
+build without it says so rather than calling the line a mistake.
+
+`boot.cfg` is NetBSD's — `menu=`, `default=`, `banner=`, `load=`,
+`userconf=` — and is read after it, but only when NetBSD or MINIX is what
+the machine boots, since nothing in it is about FreeBSD or Linux:
+
+```
+boot: config fs0:efiboot.cfg
+boot: FreeBSD on hd0b; boot.cfg is NetBSD's and is not read
+```
+
+A machine where nothing recognisable is found, or that netbooted, still
+reads `boot.cfg` as it always did. Both files are looked for in three
+places rather than upstream's one: next to the loader, at the root of its
+file system, and on the device the kernel is expected on.
+[doc/commands.md](doc/commands.md) has all of this in full, including what
+happens to a `boot.cfg` that still carries one of this loader's own keys.
 
 ## Where the details are
 

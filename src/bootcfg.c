@@ -254,9 +254,16 @@ efiboot_cfg_command(const char *key, char *value)
 		command_showpsmenu(value);
 	} else if (strcmp(key, "gpt-writeback") == 0) {
 		command_gptwriteback(value);
-#ifdef EFIBOOT_LUA
 	} else if (strcmp(key, "lua") == 0) {
+#ifdef EFIBOOT_LUA
 		lua_runfile(value);
+#else
+		/*
+		 * A recognised key rather than an unknown one: the setting is
+		 * right, this binary just has no interpreter to run it with.
+		 */
+		printf("efiboot.cfg: lua: this build has none "
+		    "(EFIBOOT_LUA=yes)\n");
 #endif
 	} else {
 		printf("efiboot.cfg: %s: unknown setting\n", key);
