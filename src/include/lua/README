@@ -1,0 +1,11 @@
+Shim headers that let unmodified Lua compile against libsa.
+
+Lua includes <string.h>, <stdlib.h>, <stdio.h> and friends; this tree is
+built -nostdinc and has none of them.  These stand in, declaring only what
+libsa and libkern actually provide plus the handful of pieces that neither
+does (ctype, strcoll, fgetstr).  They are on the include path for the Lua
+objects alone -- see the EFIBOOT_LUA block in the Makefile -- so nothing
+else in the build can pick them up by accident.
+
+float.h, locale.h and math.h are not here: FreeBSD's liblua has its own, and
+freebsd/stand/liblua is on the same include path.  See doc/support-lua.md.

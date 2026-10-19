@@ -53,6 +53,31 @@ EFIBOOT_SRCS.net	= src/conf.c src/efinet_pxe.c src/globals.c
 # src/zfs/efizfs.c includes zfsimpl.c (and through it zfssubr.c and the
 # checksum/compression code) and adds the efiboot glue.
 FBSD	= freebsd
+# Lua, the way FreeBSD's loader builds it: upstream Lua 5.4 under lua/, with
+# FreeBSD's standalone glue (an int64 lua_Number, so no floating point, plus
+# the FILE/errno shims) under $(FBSD)/stand/liblua.  src/lua_efiboot.c is the
+# part that is ours -- the "lua" command and what the scripts can call.  See
+# doc/support-lua.md.
+LUA	= lua
+LIBLUA	= $(FBSD)/stand/liblua
+
+EFIBOOT_SRCS.lua	= $(LUA)/lapi.c $(LUA)/lcode.c $(LUA)/lctype.c \
+			  $(LUA)/ldebug.c $(LUA)/ldo.c $(LUA)/ldump.c \
+			  $(LUA)/lfunc.c $(LUA)/lgc.c $(LUA)/llex.c \
+			  $(LUA)/lmem.c $(LUA)/lobject.c $(LUA)/lopcodes.c \
+			  $(LUA)/lparser.c $(LUA)/lstate.c $(LUA)/lstring.c \
+			  $(LUA)/ltable.c $(LUA)/ltm.c $(LUA)/lundump.c \
+			  $(LUA)/lvm.c $(LUA)/lzio.c \
+			  $(LUA)/lauxlib.c $(LUA)/lbaselib.c $(LUA)/lstrlib.c \
+			  $(LIBLUA)/lstd.c \
+			  src/lua_efiboot.c
+
+# $(LIBLUA)/lerrno.c is deliberately not in that list: it is the errno table
+# for Lua's io library, which this build does not have, and it names errno
+# values that exist only on FreeBSD (EDOOFUS, ENOTCAPABLE, ERESTART ...).
+# It is vendored so that a diff against FreeBSD still shows the whole of
+# liblua.
+
 EFIBOOT_SRCS.zfs	= src/zfs/efizfs.c src/devopen.c \
 			  $(FBSD)/stand/libsa/zfs/nvlist.c \
 			  $(FBSD)/stand/libsa/zfs/list.c \

@@ -234,6 +234,13 @@ with `<netinet/in.h>` types, and `inet_addr.c` left the build with the IP
 stack that called it. A port that brings libsa's networking back needs the 18
 headers again; the list is in the sync script's history.
 
+## Lua
+
+`lua/` and `freebsd/stand/liblua/` are vendored for `EFIBOOT_LUA=yes` and
+re-vendored with `make update-lua`, from the same FreeBSD source tree the
+ZFS reader comes from. Neither is modified; what makes unmodified Lua build
+against libsa is described in [support-lua.md](support-lua.md).
+
 ## Known limits
 
 * What each system does and does not support is in its own document under

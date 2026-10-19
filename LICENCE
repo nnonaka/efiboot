@@ -35,7 +35,7 @@ gnuefi/); common/dist/zlib is zlib's licence; sys/external/bsd/libfdt is
 GPL-2.0-or-later OR BSD-2-Clause; the compiler-rt builtins are dual MIT
 and University of Illinois; and freebsd/ is FreeBSD's ZFS reader, which is
 two-clause BSD except for the parts under freebsd/sys/cddl, which are
-CDDL.  Six files in src/ -- conf.c, devopen.c, efiblock.c, efinet_pxe.c,
+CDDL; and lua/ is Lua itself, MIT, built only with EFIBOOT_LUA=yes.  Six files in src/ -- conf.c, devopen.c, efiblock.c, efinet_pxe.c,
 ext2fs.c and prompt.c -- are copies of NetBSD sources with local changes,
 and keep the copyright notices they came with; their head comments say
 which file each one is a copy of.  See doc/licence.md.

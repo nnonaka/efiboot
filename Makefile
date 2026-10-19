@@ -14,6 +14,7 @@
 #		make clean | cleandir
 #		make sync			re-vendor from a netminix tree
 #		make update-gnu-efi		re-vendor gnu-efi from upstream
+#		make update-lua			re-vendor Lua from a FreeBSD tree
 #		make help
 #
 #	Knobs (see also mk/<target>.mk):
@@ -48,6 +49,8 @@ OBJDUMP		?= $(CROSS_COMPILE)objdump
 
 EFIBOOT_TIMEOUT	?= 5
 EFIBOOT_DEBUG	?= no
+#	A Lua interpreter at the prompt: see doc/support-lua.md.
+EFIBOOT_LUA	?= no
 WERROR		?= no
 
 ifeq ($(wildcard $(TOPDIR)/mk/$(TARGET).mk),)
@@ -118,6 +121,17 @@ ZFS_OBJS	 = $(call toobj,$(EFIBOOT_SRCS.zfs))
 OPT_CPPFLAGS	+= -DEFIBOOT_ZFS -Isrc
 else
 PROG_SRCS	+= $(EFI)/devopen.c
+endif
+
+#	Lua.  Unmodified upstream sources compiled against libsa: the shim
+#	headers in src/include/lua stand in for <string.h> and friends, and
+#	FreeBSD's liblua directory supplies luaconf.local.h (which its own
+#	luaconf.h includes) along with float.h, math.h and locale.h.  Both
+#	directories are on the include path for these objects only.
+ifeq ($(EFIBOOT_LUA),yes)
+PROG_SRCS	+= $(EFIBOOT_SRCS.lua)
+LUA_OBJS	 = $(call toobj,$(EFIBOOT_SRCS.lua))
+OPT_CPPFLAGS	+= -DEFIBOOT_LUA
 endif
 
 #	The block layer.  src/efiblock.c replaces the vendored one, to reach
@@ -281,6 +295,27 @@ ifneq ($(EFIBOOT_FREEBSD)$(EFIBOOT_LINUX),nono)
 #	src/exec_hook.c is the exec_netbsd() the rest of efiboot calls;
 #	rename the vendored one it falls back to.
 $(call toobj,$(EFI)/exec.c):	XCPPFLAGS = -Dexec_netbsd=exec_netbsd_efiboot
+endif
+
+ifeq ($(EFIBOOT_LUA),yes)
+#	Lua compiles against the shim headers in src/include/lua and FreeBSD's
+#	liblua, which are on the path for these objects and nothing else.
+#	-D_NETBSD_SOURCE because Lua's lprefix.h defines _XOPEN_SOURCE, which
+#	is what otherwise stops <sys/types.h> from declaring u_long for
+#	libsa's own header.
+$(LUA_OBJS):	XCPPFLAGS = -Isrc/include/lua -I$(LIBLUA) -I$(LUA) \
+			    -D_NETBSD_SOURCE -DLUA_PATH='"/boot/lua"'
+#	Upstream Lua is not written to this tree's warning settings and is not
+#	ours to fix: unused parameters, sign compares, missing prototypes.
+$(LUA_OBJS):	XCFLAGS = -Wno-unused-parameter -Wno-sign-compare \
+			  -Wno-missing-prototypes -Wno-unused-variable \
+			  -Wno-unused-value -Wno-error
+#	lstd.c takes the O_* flags and malloc/free from FreeBSD's <stand.h>,
+#	which has both; libsa's has neither, so hand it the shims that do.
+#	Without the second, malloc() is implicitly declared int and its pointer
+#	is truncated on amd64.
+$(call toobj,$(LIBLUA)/lstd.c):	XCPPFLAGS += -include fcntl.h \
+					     -include stdlib.h
 endif
 
 #	"version" prints what upstream's version number was; only this file
@@ -458,6 +493,11 @@ update-gnu-efi:
 update-freebsd-zfs:
 	$(TOPDIR)/tools/update-freebsd-zfs.sh $(FREEBSD_SRC)
 
+#	So does Lua: upstream Lua as FreeBSD carries it, plus the standalone
+#	glue that makes it build without floating point.
+update-lua:
+	$(TOPDIR)/tools/update-lua.sh $(FREEBSD_SRC)
+
 TARGETS = $(patsubst mk/%.mk,%,$(filter-out mk/sources.mk,$(wildcard mk/*.mk)))
 
 help:
@@ -468,14 +508,17 @@ help:
 	    "EFIBOOT_MULTIBOOT2=$(EFIBOOT_MULTIBOOT2)" \
 	    "EFIBOOT_FDT=$(EFIBOOT_FDT) EFIBOOT_MINIX=$(EFIBOOT_MINIX)" \
 	    "EFIBOOT_FREEBSD=$(EFIBOOT_FREEBSD) EFIBOOT_LINUX=$(EFIBOOT_LINUX)" \
-	    "EFIBOOT_ZFS=$(EFIBOOT_ZFS)"
+	    "EFIBOOT_ZFS=$(EFIBOOT_ZFS) EFIBOOT_LUA=$(EFIBOOT_LUA)"
 	@echo "gnu-efi:   $(shell sed -n 's/^version:[[:space:]]*/version /p' \
 	    $(TOPDIR)/sys/external/bsd/gnu-efi/VERSION 2>/dev/null)"
 	@echo "rules:     all esp qemu clean cleandir sync update-gnu-efi" \
-	    "update-freebsd-zfs help"
+	    "update-freebsd-zfs update-lua help"
+ifeq ($(EFIBOOT_LUA),yes)
+	@echo "lua:       $(shell cat $(TOPDIR)/lua/VERSION 2>/dev/null)"
+endif
 	@echo "objects:   $(words $(ALL_OBJS)) in $(O)"
 
-.PHONY: all clean cleandir distclean esp qemu sync update-gnu-efi \
+.PHONY: all clean cleandir distclean esp qemu sync update-lua update-gnu-efi \
 	update-freebsd-zfs help
 .SUFFIXES:
 .SECONDARY:

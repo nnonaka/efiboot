@@ -16,7 +16,8 @@ paths and copyright headers are preserved rather than rewritten:
 | `common/dist/zlib` | zlib | zlib licence |
 | `sys/external/bsd/libfdt/dist` | libfdt | GPL-2.0-or-later OR BSD-2-Clause |
 | `sys/external/bsd/compiler_rt/dist` | the compiler-rt builtins | dual MIT and University of Illinois |
-| `freebsd/` | FreeBSD's ZFS reader | two-clause BSD, except `freebsd/sys/cddl`, which is **CDDL** |
+| `freebsd/` | FreeBSD's ZFS reader, and its standalone Lua glue in `freebsd/stand/liblua` | two-clause BSD, except `freebsd/sys/cddl`, which is **CDDL** |
+| `lua/` | Lua 5.4 (`EFIBOOT_LUA=yes` only) | MIT, as stated at the end of `lua/lua.h` |
 
 Six files in `src/` are copies of NetBSD sources carrying local changes —
 `conf.c`, `devopen.c`, `efiblock.c`, `efinet_pxe.c`, `ext2fs.c` and

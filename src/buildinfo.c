@@ -73,6 +73,9 @@ static const char * const options[] = {
 #ifdef EFIBOOT_ZFS
 	"zfs",
 #endif
+#ifdef EFIBOOT_LUA
+	"lua",
+#endif
 #ifdef EFIBOOT_DEBUG
 	"debug",
 #endif

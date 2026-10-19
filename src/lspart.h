@@ -36,6 +36,12 @@ void		psmenu_auto(void);
 /* src/buildinfo.c */
 void		command_versionbuild(char *);
 
+#ifdef EFIBOOT_LUA
+/* src/lua_efiboot.c */
+void		command_lua(char *);
+void		lua_runfile(const char *);
+#endif
+
 /* src/gptwrite.c */
 int		gpt_bootattr_set(struct efi_block_part *, uint64_t, uint64_t);
 int		gpt_bootonce_conv(struct efi_block_dev *);

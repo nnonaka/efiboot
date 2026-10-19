@@ -44,6 +44,7 @@ hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  bootme
 | `ps-menu [seconds]` | the same as a numbered menu, with the default taken from those attributes by FreeBSD `gptboot`'s rule. It also runs by itself when there is no menu to show, instead of counting down to `netbsd` on a disk that may not have one |
 | `show-ps-menu`, `gpt-writeback` | `{on\|off}`, and `boot.cfg` keys. The second decides whether booting a `bootonce` partition writes the GPT back — the only disk write in this tree |
 | `version` | upstream's, plus what this binary was built from and with |
+| `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes` |
 
 Every knob that decides what a `bootx64.efi` can do is a compile-time one,
 so `version` says which ones this binary has, under the banner it boots
@@ -89,6 +90,7 @@ expected on. [doc/commands.md](doc/commands.md) has all of this in full.
 | [doc/support-freebsd.md](doc/support-freebsd.md) | FreeBSD, pre-13 kernels, ZFS, the boot attributes |
 | [doc/support-linux.md](doc/support-linux.md) | Linux, initrds, ext4 |
 | [doc/support-minix.md](doc/support-minix.md) | MINIX and multiboot2 |
+| [doc/support-lua.md](doc/support-lua.md) | the Lua interpreter and what scripts can call |
 | [doc/packaging.md](doc/packaging.md) | how this differs from the in-tree build, the vendored code, re-syncing, what has been verified, and the limits |
 | [doc/licence.md](doc/licence.md) | what covers what |
 

@@ -59,6 +59,7 @@ then `boot net0:netbsd` at the prompt (or put that in `boot.cfg` on the ESP).
 | `EFIBOOT_ZFS` | `yes` (bootx64) | read ZFS pools (`zfs:pool/dataset:/path`); `no` on bootia32 |
 | `EFIBOOT_LINUX` | `yes` (bootx64) | boot Linux/x86-64 kernels as well; `no` on bootia32 |
 | `EFIBOOT_MINIX` | `no` | MINIX kernels (`exec_minix.c`); requires `EFIBOOT_FDT=yes` |
+| `EFIBOOT_LUA` | `no` | a Lua interpreter at the prompt (`lua`), +188 KB — see [support-lua.md](support-lua.md) |
 | `EFIBOOT_TIMEOUT` | `5` | boot menu countdown |
 | `EFIBOOT_DEBUG` | `no` | `-DEFIBOOT_DEBUG` |
 | `WERROR` | `no` | `-Werror` (the NetBSD build has it on; off here so a newer host compiler's new warnings don't break the build) |
@@ -95,6 +96,8 @@ src/bootcfg.c            where boot.cfg is looked for (see above)
 src/lspart.c             the "lspart" and "ps-menu" commands (src/psmenu.c),
                          with src/prompt.c to reach them
 src/include/             headers that shadow vendored ones (lib/libsa/net.h)
+src/include/lua/         shims that let unmodified Lua compile against libsa
+src/lua_efiboot.c        the "lua" command and the loader table it offers
 doc/                     everything the README does not say: build.md,
                          commands.md, packaging.md, licence.md and one
                          support-<system>.md per bootable system
@@ -104,6 +107,9 @@ tests/ufs2get.py         reads one file out of a UFS2 image, to get a kernel
 tools/sync-from-netminix.sh   re-vendor from a netminix/NetBSD source tree
 tools/update-gnu-efi.sh  re-vendor gnu-efi from upstream + apply patches/
 tools/update-freebsd-zfs.sh   re-vendor FreeBSD's ZFS reader
+tools/update-lua.sh      re-vendor Lua and FreeBSD's glue for it
+lua/                     upstream Lua 5.4, vendored unmodified
+                         (EFIBOOT_LUA=yes)
 freebsd/                 that reader, vendored unmodified
 src/zfs/                 the glue: disk reads, a device and a file system
 patches/gnu-efi/         the local changes to gnu-efi
