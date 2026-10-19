@@ -30,6 +30,7 @@ void		part_attrstr(uint64_t, char *, size_t);
 /* src/psmenu.c */
 void		command_psmenu(char *);
 void		command_showpsmenu(char *);
+bool		psmenu_show_enabled(void);
 void		psmenu_auto(void);
 
 /* src/buildinfo.c */

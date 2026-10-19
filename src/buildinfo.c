@@ -10,10 +10,11 @@
  *	Options         : acpi multiboot2 freebsd linux zfs, timeout 5
  *	File systems    : ffsv1 ffsv2 msdos cd9660 ext2 minixfs3 zfs
  *	Compiler        : gcc 12.2.0
- *	GPT write-back  : on
+ *	show-ps-menu    : on
+ *	gpt-writeback   : on
  *
  * Everything above "Base" is boot.c's command_version(), called from here:
- * this is upstream's command plus five lines, not a replacement for it.  The
+ * this is upstream's command plus six lines, not a replacement for it.  The
  * command table in boot.c is a vendored array that cannot be extended from
  * outside, so src/prompt.c has a table of its own that is consulted first,
  * and "version" and "ver" in it shadow the vendored entries.
@@ -114,11 +115,15 @@ command_versionbuild(char *arg)
 	command_printtab("Compiler", "%s\n", EFIBOOT_CC);
 
 	/*
-	 * The one line here that is state rather than a build fact: it starts
-	 * out "on" and boot.cfg or the prompt can have turned it off, and
-	 * whether this loader will write to a disk is worth being able to ask
-	 * about.  src/gptwrite.c.
+	 * The two lines here that are state rather than build facts, printed
+	 * under the names that change them so each line is something that can
+	 * be typed back at the prompt.  Both start out "on" and either
+	 * boot.cfg or the prompt can have turned them off since: whether the
+	 * disks get offered as a menu (src/psmenu.c), and whether this loader
+	 * will write to one (src/gptwrite.c).
 	 */
-	command_printtab("GPT write-back", "%s\n",
+	command_printtab("show-ps-menu", "%s\n",
+	    psmenu_show_enabled() ? "on" : "off");
+	command_printtab("gpt-writeback", "%s\n",
 	    gpt_writeback_enabled() ? "on" : "off");
 }

@@ -411,6 +411,13 @@ command_showpsmenu(char *arg)
  * one.  Silent when there is nothing to offer, and it returns if the user
  * escapes the menu, so the usual auto-boot still follows.
  */
+bool
+psmenu_show_enabled(void)
+{
+
+	return psmenu_show;
+}
+
 void
 psmenu_auto(void)
 {
