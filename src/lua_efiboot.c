@@ -31,6 +31,9 @@
  *	loader.boot(dev)		boot it, as ps-menu would
  *	loader.clear()			clear the screen
  *	loader.dofile(path)		run another script, return its value
+ *	loader.bootenvs()		the ZFS boot environments, with
+ *					EFIBOOT_ZFS: {pool, name, bootfs,
+ *					bootonce}
  *
  * There is no loader.getenv(): upstream efiboot has no environment to read,
  * unlike FreeBSD's loader, where the kernel environment is the main thing
@@ -51,6 +54,9 @@
 #include "efifile.h"
 #include "efiblock.h"
 #include "lspart.h"
+#ifdef EFIBOOT_ZFS
+#include "zfs/efizfs.h"
+#endif
 
 #include <lib/libsa/stand.h>
 
@@ -450,12 +456,54 @@ lua_loader_dofile(lua_State *L)
 	return 1;
 }
 
+#if defined(EFIBOOT_ZFS)
+static void
+lua_loader_be(const char *pool, const char *be, bool bootfs, bool bootonce,
+    void *arg)
+{
+	lua_State *L = arg;
+	int n;
+
+	n = (int)lua_rawlen(L, -1) + 1;
+
+	lua_newtable(L);
+	lua_pushstring(L, pool);
+	lua_setfield(L, -2, "pool");
+	lua_pushstring(L, be);
+	lua_setfield(L, -2, "name");
+	lua_pushboolean(L, bootfs);
+	lua_setfield(L, -2, "bootfs");
+	lua_pushboolean(L, bootonce);
+	lua_setfield(L, -2, "bootonce");
+
+	lua_rawseti(L, -2, n);
+}
+
+/*
+ * loader.bootenvs() -- the ZFS boot environments, as a table of
+ * {pool, name, bootfs, bootonce}, for the menu to offer.  Booting one is
+ * loader.command("bootenv <name>"), which takes a bootonce as it goes.
+ */
+static int
+lua_loader_bootenvs(lua_State *L)
+{
+
+	lua_newtable(L);
+	zfsbe_foreach(lua_loader_be, L);
+
+	return 1;
+}
+#endif
+
 static const luaL_Reg loader_lib[] = {
 	{ "printf",	lua_loader_printf },
 	{ "command",	lua_loader_command },
 	{ "bootdev",	lua_loader_bootdev },
 	{ "boot",	lua_loader_boot },
 	{ "bootcommand", lua_loader_bootcommand },
+#if defined(EFIBOOT_ZFS)
+	{ "bootenvs",	lua_loader_bootenvs },
+#endif
 	{ "clear",	lua_loader_clear },
 	{ "dofile",	lua_loader_dofile },
 	{ "version",	lua_loader_version },

@@ -26,6 +26,8 @@ void	command_lszfs(char *);		/* src/zfs/zfscmd.c */
 void	command_bootenv(char *);
 bool	zfsbe_menu_default(char *, size_t);
 void	zfsbe_boot_taken(const char *);
+void	zfsbe_foreach(void (*)(const char *, const char *, bool, bool,
+	    void *), void *);
 
 int	efi_zfs_dataset_foreach(const char *, void (*)(const char *, void *),
 	    void *);

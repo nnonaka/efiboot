@@ -8,7 +8,7 @@ they actually do differently.
 
 Checked on 2026-10-19 against `/home/nao/work/freebsd/freebsd-src` at
 `3720eae2ba39` (2026-10-03), which calls itself FreeBSD 15.1-STABLE, and
-against this tree at revision 1.7. Both move; a line here that matters to
+against this tree at revision 1.8. Both move; a line here that matters to
 you is worth re-checking in the source named beside it.
 
 ## What loader.efi has and this does not
@@ -22,7 +22,7 @@ you is worth re-checking in the source named beside it.
 | Forth | ficl, the original loader language, still the default on older branches | `stand/ficl/`, `stand/common/interp_forth.c` |
 | A much larger Lua | `config.lua`, `password.lua`, hooks, boot-environment menus, the brand and logo drawers | `stand/lua/` |
 | Graphics | PNG logo through pnglite, teken terminal emulation, `loadfont`, `vbe`/`uga` modes | `stand/common/gfx_fb.c`, `stand/efi/loader/framebuffer.c` |
-| BE menus in Lua | their boot-environment submenu, with pages and a "set as default" entry. The machinery under it — listing, `bootfs`, taking a `bootonce`, `reloadbe`, `nvstore` — is here ([support-freebsd.md](support-freebsd.md#boot-environments)) | `stand/lua/core.lua`, `stand/lua/menu.lua` |
+| The rest of their Lua | `config.lua` reading `loader.conf` in Lua, `password.lua`, hooks, the brand and logo drawers. A boot-environment submenu is here ([support-lua.md](support-lua.md#the-boot-environment-submenu)), as is the machinery under it | `stand/lua/` |
 | Chainloading | `chain` — load and start another `.efi` | `stand/efi/loader/main.c` |
 | More commands | `nvstore`, `lsefi`, `map-vdisk`, `install`, `more`, `read`, `sysinfo` | `stand/common/`, `stand/efi/loader/` |
 | Xen | multiboot2 for dom0 | `stand/efi/loader/arch/amd64/multiboot2.c` |
@@ -94,8 +94,8 @@ way to the kernel.
 | | |
 | --- | --- |
 | FreeBSD 12.1's `BOOTX64.EFI` | 393,216 bytes, read out of the memstick image's ESP directory |
-| this tree, default | 363,610 |
-| this tree, `EFIBOOT_LUA=yes` | 551,523 |
+| this tree, default | 364,221 |
+| this tree, `EFIBOOT_LUA=yes` | 553,228 |
 
 Close enough to call it a wash: the 12.1 image ships a Forth interpreter,
 this one ships a partition prober and three more kernel formats.

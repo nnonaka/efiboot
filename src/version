@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.7 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.8 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -78,3 +78,10 @@ src/, the systems it can boot -- and not the upstream loader.
 	stores, list, get, set and forget keys.  Everything stored is a
 	string, and a write goes the same way a bootonce does, so
 	"zfs-writeback off" stops it too.
+1.8:	A boot-environment submenu in the Lua menu, as FreeBSD's has one:
+	"B" from the main menu, pages of nine, the bootfs and bootonce ones
+	marked, and booting through the same "bootenv" command, so a
+	bootonce is taken as it would be at the prompt.  The entries come
+	from a new loader.bootenvs() binding.  A ZFS pool now appears in the
+	Lua menu as well as the built-in one, which it did not before: a
+	pool is not a partition, and the Lua menu had only partitions.

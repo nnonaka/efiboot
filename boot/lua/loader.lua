@@ -18,6 +18,9 @@ local dir = path and path:match("^(.*[/\\])") or "/boot/lua/"
 
 local menu = loader.dofile(dir .. "menu.lua")
 
+-- so that the boot-environment submenu is found beside it
+menu.dir = dir
+
 menu.run(10)
 
 -- menu.run() returns when there was nothing to offer, when the user asked

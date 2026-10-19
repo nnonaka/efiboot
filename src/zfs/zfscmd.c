@@ -117,6 +117,61 @@ zfsbe_list_pool(const char *pool)
 	return l.n;
 }
 
+/*
+ * Every boot environment of every pool, for something other than printing
+ * -- the Lua menu asks through loader.bootenvs().  The marks are the two
+ * that decide a default: the pool's bootfs, and a bootonce if it has one.
+ */
+struct zfsbe_walk {
+	void	(*cb)(const char *pool, const char *be, bool bootfs,
+		    bool bootonce, void *);
+	void	*arg;
+	const char *pool;
+	const char *dflt;
+	const char *once;
+};
+
+static void
+zfsbe_walk_one(const char *name, void *arg)
+{
+	struct zfsbe_walk *w = arg;
+	char full[ZFSBE_MAXNAME];
+
+	snprintf(full, sizeof(full), "%s/%s/%s", w->pool, ZFSBE_ROOT, name);
+	(*w->cb)(w->pool, full,
+	    w->dflt != NULL && strcmp(full, w->dflt) == 0,
+	    w->once != NULL && strcmp(full, w->once) == 0, w->arg);
+}
+
+static void
+zfsbe_walk_pool(const char *pool, void *arg)
+{
+	char dflt[ZFSBE_MAXNAME], once[ZFSBE_MAXNAME], root[ZFSBE_MAXNAME];
+	struct zfsbe_walk *w = arg;
+
+	w->pool = pool;
+	w->dflt = efi_zfs_bootfs(pool, dflt, sizeof(dflt)) == 0 ? dflt : NULL;
+	w->once = efi_zfs_bootonce(pool, once, sizeof(once)) == 0 ? once : NULL;
+
+	snprintf(root, sizeof(root), "%s/%s", pool, ZFSBE_ROOT);
+	(void)efi_zfs_dataset_foreach(root, zfsbe_walk_one, w);
+}
+
+void
+zfsbe_foreach(void (*cb)(const char *, const char *, bool, bool, void *),
+    void *arg)
+{
+	struct zfsbe_walk w;
+
+	if (!efi_zfs_available())
+		return;
+
+	memset(&w, 0, sizeof(w));
+	w.cb = cb;
+	w.arg = arg;
+	efi_zfs_pool_foreach(zfsbe_walk_pool, &w);
+}
+
 static void
 zfsbe_list_all(const char *pool, void *arg)
 {

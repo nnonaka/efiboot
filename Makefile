@@ -506,9 +506,8 @@ ifeq ($(EFIBOOT_LUA),yes)
 #	The menu scripts, where the loader looks for them.  Only with Lua
 #	built in; without it they would be dead weight on the ESP.
 	$(Q)mkdir -p $(ESP)/boot/lua
-	$(Q)cp $(TOPDIR)/boot/lua/loader.lua $(TOPDIR)/boot/lua/menu.lua \
-	    $(ESP)/boot/lua/
-	@echo "  ==>     $(ESP)/boot/lua/{loader,menu}.lua"
+	$(Q)cp $(TOPDIR)/boot/lua/*.lua $(ESP)/boot/lua/
+	@echo "  ==>     $(ESP)/boot/lua/*.lua"
 endif
 
 $(O)/ovmf_vars.fd:

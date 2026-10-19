@@ -50,6 +50,7 @@ The base and string libraries, and a `loader` table:
 | `loader.boot(dev)` | boot it as `ps-menu` would: modules, multiboot2, GPT write-back. Does not return unless it failed |
 | `loader.clear()` | clear the screen (the firmware's own, not escape sequences) |
 | `loader.dofile(path)` | run another script and return its value — what `menu.lua` is loaded with |
+| `loader.bootenvs()` | with `EFIBOOT_ZFS`, the ZFS boot environments: `{pool, name, bootfs, bootonce}` |
 | `loader.version()` | `{name, rev, kernrev}` |
 | `loader.getkey(seconds)` | one keystroke, `""` on timeout |
 | `loader.delay(seconds)` | wait |
@@ -88,6 +89,7 @@ in [boot/lua/](../boot/lua):
 | --- | --- |
 | `boot/lua/loader.lua` | the entry point: find `menu.lua` beside it, run the menu |
 | `boot/lua/menu.lua` | the entries, the drawing, the countdown, the booting |
+| `boot/lua/bootenv.lua` | the boot-environment submenu, with `EFIBOOT_ZFS` |
 
 ```
    NetBSD/amd64 EFI Boot (x64)
@@ -123,6 +125,45 @@ already run, and does not get a second menu on top of it.
 The menu can also be run by hand (`lua fs0:\boot\lua\loader.lua`) or from
 `efiboot.cfg` (`lua=fs0:\boot\lua\loader.lua`), which is how to have it
 even when a `boot.cfg` with `menu=` entries exists.
+
+### The boot-environment submenu
+
+With `EFIBOOT_ZFS`, the menu has what FreeBSD's has: a submenu of the boot
+environments, reached with `B`.
+
+```
+   NetBSD/amd64 EFI Boot (x64)
+   Revision 1.7 (Mon Oct 19 10:57:25 UTC 2026)
+
+   -> 1. zfs    zroot/ROOT/default FreeBSD  bootfs
+
+   bootenv zroot/ROOT/default
+
+   B. boot environments (1)
+
+   1-1 to choose, RETURN to boot, any other key for the prompt   10s
+```
+
+```
+   Boot environments
+
+   ->1. zroot/ROOT/default                       bootfs
+
+   1-1 to boot one, RETURN to go back
+```
+
+A pool is not a partition this loader can probe, so it is not in
+`loader.partitions()`; the main menu's entry is the environment the pool
+would boot — a `bootonce` if it has one, else its `bootfs` — which is the
+same entry the built-in `ps-menu` makes in C. `B` opens the rest, in pages
+of nine, with `n` and `p` to turn them when there is more than one page.
+
+Booting from either goes through the `bootenv` command, so a `bootonce` is
+taken exactly as it would be at the prompt
+([support-freebsd.md](support-freebsd.md#bootonce-means-once)).
+[boot/lua/bootenv.lua](../boot/lua/bootenv.lua) is the submenu, loaded by
+`menu.lua` only when it is asked for — the entries come from
+`loader.bootenvs()`.
 
 ### What the menu is made of
 

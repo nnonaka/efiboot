@@ -56,6 +56,37 @@ function menu.entries()
 		end
 	end
 
+	--
+	-- A ZFS pool is not a partition this loader can probe, so it is not
+	-- in loader.partitions(); the entry is the environment the pool
+	-- would boot, and "B" opens the rest of them.  The built-in ps-menu
+	-- does the same thing in C.
+	--
+	if loader.bootenvs ~= nil then
+		local bes = loader.bootenvs()
+		local pick = nil
+
+		for _, e in ipairs(bes) do
+			if e.bootonce then pick = e break end
+			if e.bootfs and pick == nil then pick = e end
+		end
+		if pick == nil then pick = bes[1] end
+
+		if pick ~= nil then
+			list[#list + 1] = {
+				dev = "zfs",
+				label = pick.name,
+				ostype = "FreeBSD",
+				command = "bootenv " .. pick.name,
+				attrs = pick.bootonce and "bootonce" or
+				    (pick.bootfs and "bootfs" or ""),
+				bootme = false,
+				bootonce = pick.bootonce,
+				be = pick.name,
+			}
+		end
+	end
+
 	for i, e in ipairs(list) do
 		if e.bootme and e.bootonce then
 			return list, i
@@ -68,6 +99,18 @@ function menu.entries()
 	end
 
 	return list, default
+end
+
+--
+-- The boot environments, if this machine has any.  They are not partitions,
+-- so they are not in the list above; the submenu is bootenv.lua, beside
+-- this file.
+--
+local function bootenvs()
+	if loader.bootenvs == nil then
+		return 0		-- built without ZFS
+	end
+	return #loader.bootenvs()
 end
 
 function menu.draw(list, default, seconds)
@@ -83,6 +126,9 @@ function menu.draw(list, default, seconds)
 	end
 
 	loader.printf("\n   %s\n", list[default].command)
+	if bootenvs() > 0 then
+		loader.printf("\n   B. boot environments (%d)\n", bootenvs())
+	end
 	loader.printf("\n   1-%d to choose, RETURN to boot, any other key for "
 	    .. "the prompt", #list)
 	if seconds then
@@ -115,6 +161,11 @@ function menu.run(timeout)
 		elseif n and n >= 1 and n <= #list then
 			default = n
 			break
+		elseif (key == "b" or key == "B") and bootenvs() > 0 then
+			local path = menu.dir or "/boot/lua/"
+			local be = loader.dofile(path .. "bootenv.lua")
+
+			be.run()		-- returns if nothing was booted
 		elseif key ~= "" then
 			loader.printf("\n")
 			return false
@@ -122,11 +173,16 @@ function menu.run(timeout)
 	end
 
 	local e = list[default]
-	loader.printf("\n   booting %s (%s)\n\n", e.dev, e.ostype)
+	loader.printf("\n   booting %s (%s)\n\n", e.be or e.dev, e.ostype)
 
 	-- Does not come back unless the boot failed.  The GPT write-back
-	-- happens inside this, exactly as it does for ps-menu.
-	loader.boot(e.dev)
+	-- happens inside loader.boot(), and a ZFS bootonce is taken by the
+	-- bootenv command, exactly as at the prompt.
+	if e.be ~= nil then
+		loader.command(e.command)
+	else
+		loader.boot(e.dev)
+	end
 
 	return false
 end
