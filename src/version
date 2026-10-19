@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.2 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.3 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -44,3 +44,10 @@ src/, the systems it can boot -- and not the upstream loader.
 	the bootfs and bootonce ones marked, and a pool offered in ps-menu,
 	which could not see one before.  Nothing is written to a pool, so a
 	ZFS bootonce is offered first rather than consumed.
+1.3:	Module dependency resolution, as FreeBSD's loader does it: a module
+	says what it provides and needs in its set_modmetadata_set, and
+	/boot/kernel/linker.hints says which file provides a name, so
+	loader.conf, "module=" and the ZFS root all bring what they need
+	with them.  "module=zfs" on FreeBSD 12 now loads opensolaris, krpc
+	and acl_nfs4 as well, where the kernel used to say "KLD file zfs.ko
+	is missing dependencies" and carry on without it.

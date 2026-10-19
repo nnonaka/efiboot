@@ -99,6 +99,41 @@ the kernel the section header table as `MODINFOMD_SHDR` (plus
 `MODINFOMD_ELFHDR`); `link_elf_obj` in the kernel does the relocation.
 Dependencies are not resolved — name them in order if you need more than one.
 
+### Modules, and what they depend on
+
+A module is named by loader.conf (`zfs_load="YES"`), by a `module=` boot
+argument, or implicitly for a ZFS root. Whichever way, what it depends on
+comes with it:
+
+```
+> boot hd1a:/boot/kernel/kernel module=zfs
+boot: module hd1a:/boot/kernel/zfs.ko at 0x2649000 (3702328 bytes)
+boot: module hd1a:/boot/kernel/opensolaris.ko at 0x29d1000 (39256 bytes)
+boot: module hd1a:/boot/kernel/krpc.ko at 0x29db000 (150528 bytes)
+boot: module hd1a:/boot/kernel/acl_nfs4.ko at 0x2a00000 (10248 bytes)
+```
+
+Without that, a FreeBSD 12 kernel says `KLD file zfs.ko is missing
+dependencies` and carries on without it, which on a ZFS root means it cannot
+mount one.
+
+It works the way FreeBSD's loader does it
+([src/fbsd_moddep.c](../src/fbsd_moddep.c)): a module declares what it
+provides and what it needs in a linker set, `set_modmetadata_set`, and
+`/boot/kernel/linker.hints` — kldxref(8)'s index — says which file provides
+a given module name. `module=zfs` is a module name, not a file; a `module=`
+with a `/` in it is still a path.
+
+The awkward part is that a `.ko` is a relocatable object: the pointers in
+that set, and inside each `struct mod_metadata`, are zero in the file, and
+what they point at is in the `RELA` sections. Nothing is relocated at this
+stage — the kernel's `link_elf_obj` does that later — so the pointers are
+resolved one at a time against the relocation entries and the symbol table,
+as `obj_reloc_ptr()` does in `stand/common/load_elf_obj.c`.
+
+A dependency on `kernel` is skipped, since that is not a file; anything
+already loaded is skipped; and the search stops at eight levels deep.
+
 ### The kernel environment
 
 A FreeBSD kernel takes its tunables from an environment the loader hands

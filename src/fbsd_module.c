@@ -10,8 +10,9 @@
  * From FreeBSD's stand/common/load_elf_obj.c (__elfN(obj_loadimage)) and the
  * consumer side, sys/kern/link_elf_obj.c:link_elf_obj_preload_file().
  *
- * Dependencies between modules are not resolved: name what you need, in
- * order, with module= arguments.
+ * What a module depends on is resolved in src/fbsd_moddep.c, from its own
+ * metadata and /boot/kernel/linker.hints, so naming one module brings what
+ * it needs with it.
  */
 
 #include <sys/param.h>
@@ -203,6 +204,8 @@ fbsd_modules_load(struct fbsd_kernel *k)
 	size_t len, dirlen;
 	int error;
 
+	fbsd_moddep_reset();
+
 	for (p = k->args == NULL ? "" : k->args; *p != '\0'; ) {
 		while (*p == ' ' || *p == '\t')
 			p++;
@@ -220,7 +223,27 @@ fbsd_modules_load(struct fbsd_kernel *k)
 		memcpy(path, word, len);
 		path[len] = '\0';
 
-		error = fbsd_module_load(k, strdup_sa(path));
+		/*
+		 * A path loads that file; a bare name is a module name, as
+		 * loader.conf spells it, and is looked up in the directory
+		 * the kernel came from.
+		 */
+		if (strchr(path, '/') != NULL)
+			error = fbsd_module_load_path(k, strdup_sa(path));
+		else {
+			char dir[PATH_MAX];
+			const char *slash = strrchr(k->name, '/');
+
+			if (slash == NULL)
+				return EINVAL;
+			dirlen = (size_t)(slash - k->name);
+			if (dirlen >= sizeof(dir))
+				return ENAMETOOLONG;
+			memcpy(dir, k->name, dirlen);
+			dir[dirlen] = '\0';
+			error = fbsd_module_load_deps(k, dir,
+			    strdup_sa(path));
+		}
 		if (error != 0)
 			return error;
 	}
@@ -240,7 +263,7 @@ fbsd_modules_load(struct fbsd_kernel *k)
 
 	printf("boot: root is ZFS, loading %s\n", path);
 
-	return fbsd_module_load(k, strdup_sa(path));
+	return fbsd_module_load_path(k, strdup_sa(path));
 }
 
 bool

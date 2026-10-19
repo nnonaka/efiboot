@@ -126,7 +126,7 @@ fbsd_conf_line(struct fbsd_kernel *k, char *line, const char *moddir)
 		memcpy(path + strlen(moddir) + namelen, ".ko", sizeof(".ko"));
 		if (fbsd_module_named(k, strrchr(path, '/') + 1))
 			return;
-		(void)fbsd_module_load(k, strdup_sa(path));
+		(void)fbsd_module_load_path(k, strdup_sa(path));
 		return;
 	}
 
