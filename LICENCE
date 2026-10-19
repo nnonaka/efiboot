@@ -1,0 +1,41 @@
+Copyright (c) 2026 Naomichi Nonaka
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+   notice, this list of conditions and the following disclaimer in the
+   documentation and/or other materials provided with the distribution.
+
+THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR
+IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+--
+
+This covers the files written for this packaging: the build (Makefile,
+mk/), the local sources in src/ that were written here, tools/, tests/,
+doc/, patches/ and this README.
+
+It does not cover the vendored code, which keeps the licence it came
+with.  sys/ and common/ are NetBSD, two- and three-clause BSD; the gnu-efi
+snapshot under sys/external/bsd/gnu-efi/dist has its own LICENSE file
+(BSD-3-Clause for inc/ and lib/, GPL-2.0-or-later OR BSD-3-Clause for
+gnuefi/); common/dist/zlib is zlib's licence; sys/external/bsd/libfdt is
+GPL-2.0-or-later OR BSD-2-Clause; the compiler-rt builtins are dual MIT
+and University of Illinois; and freebsd/ is FreeBSD's ZFS reader, which is
+two-clause BSD except for the parts under freebsd/sys/cddl, which are
+CDDL.  Six files in src/ -- conf.c, devopen.c, efiblock.c, efinet_pxe.c,
+ext2fs.c and prompt.c -- are copies of NetBSD sources with local changes,
+and keep the copyright notices they came with; their head comments say
+which file each one is a copy of.  See the "Licence" section of README.md.
