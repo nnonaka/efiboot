@@ -43,6 +43,7 @@ hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  bootme
 | `lspart` | the partitions this loader can boot from: device name, label, partition type, the system found on it, and the GPT boot attributes |
 | `ps-menu [seconds]` | the same as a numbered menu, with the default taken from those attributes by FreeBSD `gptboot`'s rule. It also runs by itself when there is no menu to show, instead of counting down to `netbsd` on a disk that may not have one |
 | `show-ps-menu`, `gpt-writeback` | `{on\|off}`, and `efiboot.cfg` keys. The second decides whether booting a `bootonce` partition writes the GPT back — the only disk write in this tree |
+| `set`, `unset`, `show` | the FreeBSD kernel environment — what `loader.conf` sets, readable and changeable before the boot |
 | `version` | upstream's, plus what this binary was built from and with |
 | `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes`. With it, a `/boot/lua/loader.lua` draws the menu, the way FreeBSD's does |
 

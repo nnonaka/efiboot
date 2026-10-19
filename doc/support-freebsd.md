@@ -99,6 +99,42 @@ the kernel the section header table as `MODINFOMD_SHDR` (plus
 `MODINFOMD_ELFHDR`); `link_elf_obj` in the kernel does the relocation.
 Dependencies are not resolved — name them in order if you need more than one.
 
+### The kernel environment
+
+A FreeBSD kernel takes its tunables from an environment the loader hands
+over, and `/boot/loader.conf` is mostly that environment written down. This
+loader keeps a store of it ([src/kenv.c](../src/kenv.c)), so it can be
+looked at and changed before the boot:
+
+```
+> show
+kern.geom.label.disk_ident.enable="0"	(loader.conf)
+> set vfs.root.mountfrom=ufs:/dev/ada0p2
+> show vfs.root.mountfrom
+vfs.root.mountfrom="ufs:/dev/ada0p2"	(set)
+> unset vfs.root.mountfrom
+```
+
+Three sources go into what the kernel gets, in this order — and the kernel
+keeps the **first** of a repeated name (`kern/kern_environment.c`), so
+earlier in this list wins:
+
+| | | |
+| --- | --- | --- |
+| 1 | `name=value` words on the `boot` command line | `boot /boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2` |
+| 2 | the store | `/boot/loader.conf`, `kenv.<name>=` lines in `efiboot.cfg`, and `set` |
+| 3 | what this loader adds if nothing above did | the ZFS root, `acpi.rsdp`, a port for the serial console under `-h` |
+
+Within the store a later write replaces an earlier one, so `set` overrides
+`loader.conf` — the same thing FreeBSD's loader does with the same lines.
+`show` names the origin of each variable, which is the question being asked
+on a machine that will not boot.
+
+This is FreeBSD's mechanism and only a FreeBSD boot reads it: NetBSD takes
+its boot information through `BTINFO_*` records, Linux through its command
+line, MINIX through multiboot2. The commands are there whatever is being
+booted, since something set before the menu should still be set after it.
+
 ### Reading a FreeBSD disk
 
 A FreeBSD disk is partitioned either the old way — an MBR slice of type

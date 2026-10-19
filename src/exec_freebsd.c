@@ -55,6 +55,7 @@
 #include "zfs/efizfs.h"
 #endif
 #include "efifreebsd.h"
+#include "kenv.h"
 
 #ifndef EFIBOOT_X86
 #error FreeBSD boot support is amd64 only
@@ -552,24 +553,29 @@ fbsd_efi_fb(struct fbsd_efi_fb *fb)
 
 /*
  * The kernel environment: "name=value\0" ..., terminated by an empty string.
- * efiboot has no variable store of its own, so take the environment from the
- * kernel arguments: every "name=value" word becomes a kenv entry, the rest
- * are boot flags.  A FreeBSD root file system is usually named that way:
+ * Three sources, emitted in this order, and the kernel keeps the first of a
+ * repeated name (kern/kern_environment.c):
  *
- *	boot /boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2
+ *	1. "name=value" words on the boot command line, the rest being boot
+ *	   flags, so that what was just typed wins:
+ *
+ *		boot /boot/kernel/kernel -s vfs.root.mountfrom=ufs:/dev/ada0p2
+ *
+ *	2. the store in src/kenv.c -- loader.conf, "kenv.<name>=" lines in
+ *	   efiboot.cfg, and "set" at the prompt;
+ *	3. what this file adds when nothing above has: the ZFS root,
+ *	   acpi.rsdp, and a port for the serial console.
  */
 /*
- * The value of a kernel environment variable, if the command line or
- * loader.conf already set one.  Both are emitted ahead of anything this file
- * adds, and the kernel takes the first of a repeated name
- * (kern_environment.c), so "already set" means "leave it alone".  The value
- * is not NUL terminated: it is still in the command line.
+ * The value of a kernel environment variable, if the command line or the
+ * store already has one.  The value is not NUL terminated when it comes
+ * from the command line: it is still in there.
  */
 static const char *
 fbsd_env_lookup(const struct fbsd_kernel *k, const char *name, size_t *lenp)
 {
-	const char *p, *word, *conf;
-	size_t namelen, conflen, off;
+	const char *p, *word, *value;
+	size_t namelen;
 
 	namelen = strlen(name);
 
@@ -587,13 +593,11 @@ fbsd_env_lookup(const struct fbsd_kernel *k, const char *name, size_t *lenp)
 		}
 	}
 
-	conf = fbsd_conf_env_get(&conflen);
-	for (off = 0; off < conflen; off += strlen(conf + off) + 1)
-		if (strncmp(conf + off, name, namelen) == 0 &&
-		    conf[off + namelen] == '=') {
-			*lenp = strlen(conf + off + namelen + 1);
-			return conf + off + namelen + 1;
-		}
+	value = kenv_get(name);
+	if (value != NULL) {
+		*lenp = strlen(value);
+		return value;
+	}
 
 	return NULL;
 }
@@ -607,16 +611,43 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 
 	out = fbsd_phys(k, addr);
 
-	/* Whatever /boot/loader.conf asked for. */
-	{
-		const char *conf;
-		size_t conflen;
+	/* 1. "name=value" words off the command line, so that they win. */
+	for (p = k->args == NULL ? "" : k->args; *p != '\0'; ) {
+		while (*p == ' ' || *p == '\t')
+			p++;
+		word = p;
+		while (*p != '\0' && *p != ' ' && *p != '\t')
+			p++;
+		len = p - word;
+		if (len == 0)
+			continue;
 
-		conf = fbsd_conf_env_get(&conflen);
-		if (conflen != 0) {
-			memcpy(out, conf, conflen);
-			out += conflen;
-		}
+		/* "name=value", with a name that is not a flag bundle */
+		for (eq = word; eq < word + len && *eq != '='; eq++)
+			continue;
+		if (eq == word + len || eq == word || *word == '-')
+			continue;
+		if (len > 7 && strncmp(word, "module=", 7) == 0)
+			continue;	/* handled by fbsd_modules_load() */
+
+		memcpy(out, word, len);
+		out += len;
+		*out++ = '\0';
+	}
+
+	/*
+	 * 2. loader.conf, efiboot.cfg and "set" (src/kenv.c).  "out" is
+	 * already a pointer into the staging area, which ends a page
+	 * directory short of stage + allocsz (stage is the allocation
+	 * rounded up to 2MiB); a store that somehow filled it is truncated
+	 * rather than allowed to run off the end.
+	 */
+	{
+		char *limit = (char *)(uintptr_t)(k->stage + k->allocsz -
+		    FBSD_NBPDR);
+
+		if (limit > out)
+			out += kenv_emit(out, (size_t)(limit - out));
 	}
 
 #ifdef EFIBOOT_ZFS
@@ -699,29 +730,6 @@ fbsd_copyenv(struct fbsd_kernel *k, uint64_t addr)
 			memcpy(out, speed, speedlen);
 			out += speedlen;
 		}
-		*out++ = '\0';
-	}
-
-	for (p = k->args == NULL ? "" : k->args; *p != '\0'; ) {
-		while (*p == ' ' || *p == '\t')
-			p++;
-		word = p;
-		while (*p != '\0' && *p != ' ' && *p != '\t')
-			p++;
-		len = p - word;
-		if (len == 0)
-			continue;
-
-		/* "name=value", with a name that is not a flag bundle */
-		for (eq = word; eq < word + len && *eq != '='; eq++)
-			continue;
-		if (eq == word + len || eq == word || *word == '-')
-			continue;
-		if (len > 7 && strncmp(word, "module=", 7) == 0)
-			continue;	/* handled by fbsd_modules_load() */
-
-		memcpy(out, word, len);
-		out += len;
 		*out++ = '\0';
 	}
 

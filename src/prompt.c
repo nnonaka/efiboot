@@ -53,6 +53,7 @@
 
 #include "efiboot.h"
 #include "lspart.h"
+#include "kenv.h"
 
 #include <lib/libsa/net.h>
 #include <sys/syslimits.h>
@@ -148,6 +149,9 @@ static const struct boot_command local_commands[] = {
 	{ "ps-menu",	command_psmenu,		"ps-menu [timeout]" },
 	{ "show-ps-menu", command_showpsmenu,	"show-ps-menu [{on|off}]" },
 	{ "gpt-writeback", command_gptwriteback, "gpt-writeback [{on|off}]" },
+	{ "set",	command_set,		"set <name>=<value>" },
+	{ "unset",	command_unset,		"unset <name>" },
+	{ "show",	command_show,		"show [<name>]" },
 #ifdef EFIBOOT_LUA
 	{ "lua",	command_lua,		"lua [-e <chunk>|<file>]" },
 #endif

@@ -19,11 +19,7 @@
 #include <lib/libsa/stand.h>
 
 #include "efifreebsd.h"
-
-#define CONFBUF		8192	/* kenv text collected from loader.conf */
-
-static char	fbsd_conf_env[CONFBUF];
-static size_t	fbsd_conf_envlen;
+#include "kenv.h"
 
 /*
  * "<dir>/<base>", where <dir> is the directory the kernel came from with the
@@ -54,27 +50,18 @@ fbsd_conf_path(const struct fbsd_kernel *k, int up, const char *base,
 	return 0;
 }
 
+/*
+ * Everything in loader.conf that is not a module is a kernel tunable, and
+ * goes into the environment (src/kenv.c), where "set" at the prompt can
+ * still change it before the boot -- which is what FreeBSD's loader does
+ * with the same lines.
+ */
 static void
 fbsd_conf_setenv(const char *name, size_t namelen, const char *val,
     size_t vallen)
 {
-	if (fbsd_conf_envlen + namelen + vallen + 2 > sizeof(fbsd_conf_env))
-		return;
 
-	memcpy(fbsd_conf_env + fbsd_conf_envlen, name, namelen);
-	fbsd_conf_envlen += namelen;
-	fbsd_conf_env[fbsd_conf_envlen++] = '=';
-	memcpy(fbsd_conf_env + fbsd_conf_envlen, val, vallen);
-	fbsd_conf_envlen += vallen;
-	fbsd_conf_env[fbsd_conf_envlen++] = '\0';
-}
-
-const char *
-fbsd_conf_env_get(size_t *lenp)
-{
-	*lenp = fbsd_conf_envlen;
-
-	return fbsd_conf_env;
+	kenv_setn(name, namelen, val, vallen, "loader.conf");
 }
 
 static bool

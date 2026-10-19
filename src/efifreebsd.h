@@ -151,7 +151,6 @@ char	*strdup_sa(const char *);
 
 /* src/fbsd_conf.c: /boot/loader.conf */
 int		 fbsd_conf_load(struct fbsd_kernel *);
-const char	*fbsd_conf_env_get(size_t *);
 
 bool	exec_freebsd_probe(const char *);
 int	exec_freebsd(const char *, const char *);

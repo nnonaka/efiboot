@@ -15,7 +15,7 @@ you is worth re-checking in the source named beside it.
 
 | | | where it lives in FreeBSD |
 | --- | --- | --- |
-| A kernel environment | `set`, `show`, `unset`, `include`, and everything in `loader.conf` handed to the kernel as kenv | `stand/common/interp.c`, `stand/libsa/environment.c` |
+| An environment of the loader's own | `currdev`, `interpret`, hooks, `include` — variables the loader itself runs on, beyond the kernel environment this tree also keeps ([support-freebsd.md](support-freebsd.md#the-kernel-environment)) | `stand/common/interp.c`, `stand/libsa/environment.c` |
 | Module dependency resolution | `linker.hints`, so loading one module pulls in what it needs | `stand/common/module.c`, `stand/efi/loader/autoload.c` |
 | GELI | encrypted disks, with the passphrase prompt | `stand/libsa/geli/` |
 | An IP stack of its own | NFS root, its own TFTP and PXE client, `netserver` | `stand/libsa/{net,nfs,tftp,udp,arp}.c` |
@@ -29,10 +29,12 @@ you is worth re-checking in the source named beside it.
 | Signature checking | veriexec, when built with `LOADER_VERIEXEC` | `stand/libsa/verify_file.c` |
 | Six architectures | amd64, i386, arm, arm64, riscv, powerpc | `stand/efi/loader/arch/` |
 
-Of these, the environment is the one that shapes everything else: FreeBSD's
-loader is a program for assembling a kernel environment and then jumping to
-a kernel, and its Lua exists largely to set variables in it. Upstream
-efiboot has no environment at all, which is why this tree's Lua has
+The environment is the one that shapes everything else: FreeBSD's loader is
+a program for assembling a kernel environment and then jumping to a kernel,
+and its Lua exists largely to set variables in it. This tree now keeps a
+FreeBSD kernel environment of its own, with `set`/`unset`/`show`, but it is
+exactly that — tunables for a FreeBSD kernel, not a store the loader itself
+runs on, and nothing else in here reads it. That is why this tree's Lua has
 `loader.command()` and no `loader.getenv()` — see
 [support-lua.md](support-lua.md).
 
@@ -92,8 +94,8 @@ way to the kernel.
 | | |
 | --- | --- |
 | FreeBSD 12.1's `BOOTX64.EFI` | 393,216 bytes, read out of the memstick image's ESP directory |
-| this tree, default | 351,440 |
-| this tree, `EFIBOOT_LUA=yes` | 535,032 |
+| this tree, default | 345,435 |
+| this tree, `EFIBOOT_LUA=yes` | 533,348 |
 
 Close enough to call it a wash: the 12.1 image ships a Forth interpreter,
 this one ships a partition prober and three more kernel formats.

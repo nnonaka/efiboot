@@ -26,6 +26,7 @@ timeout=10		# its countdown
 show-ps-menu=on		# offer the disks when there is no menu to show
 gpt-writeback=on	# write bootonce back, as gptboot does
 lua=fs0:\boot\lua\loader.lua
+kenv.vfs.root.mountfrom=ufs:/dev/ada0p2		# a FreeBSD tunable
 ```
 
 `consdev` is worth a note: `boot.cfg` has that key too, but nothing in
@@ -120,6 +121,7 @@ rather than replaced.
 | `show-ps-menu [{on\|off}]` | whether `ps-menu` runs by itself when there is no menu to show. Default `on`; `off` restores upstream's countdown through `netbsd`, `netbsd.gz`, `onetbsd` and the rest. With no argument it says which it is. Also an `efiboot.cfg` key. |
 | `gpt-writeback [{on\|off}]` | whether booting a `bootonce` partition writes the GPT back the way `gptboot` does. Default `on`; `off` leaves every disk untouched. The only thing here that writes to a disk — see [the write-back](support-freebsd.md#the-write-back-which-is-what-makes-bootonce-mean-once). Also an `efiboot.cfg` key. |
 | `version` (and `ver`) | upstream's output, then what this binary was built from and with — see below. |
+| `set <name>=<value>`, `unset <name>`, `show [<name>]` | the FreeBSD kernel environment — the tunables a FreeBSD kernel is handed. `show` says where each came from. [support-freebsd.md](support-freebsd.md#the-kernel-environment) has the ordering |
 | `lua [-e <chunk>\|<file>]` | a Lua interpreter, built only with `EFIBOOT_LUA=yes`. `lua=<file>` in `efiboot.cfg` runs a script before the banner. [support-lua.md](support-lua.md) has the API. |
 
 What the six added lines of `version` say ([src/buildinfo.c](../src/buildinfo.c)):

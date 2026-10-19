@@ -70,6 +70,7 @@
 
 #include "bootmenu.h"				/* parsebootconf() */
 #include "lspart.h"				/* psmenu_auto() */
+#include "kenv.h"
 #include "module.h"
 #ifdef EFIBOOT_FDT
 #include "overlay.h"
@@ -254,6 +255,13 @@ efiboot_cfg_command(const char *key, char *value)
 		command_showpsmenu(value);
 	} else if (strcmp(key, "gpt-writeback") == 0) {
 		command_gptwriteback(value);
+	} else if (strncmp(key, "kenv.", 5) == 0) {
+		/*
+		 * A FreeBSD kernel tunable, the file's own spelling of
+		 * loader.conf's "name=value" -- prefixed so that it cannot
+		 * collide with a setting of this loader's.
+		 */
+		kenv_set(key + 5, value, "efiboot.cfg");
 	} else if (strcmp(key, "lua") == 0) {
 #ifdef EFIBOOT_LUA
 		lua_runfile(value);
