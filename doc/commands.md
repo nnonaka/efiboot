@@ -27,6 +27,7 @@ show-ps-menu=on		# offer the disks when there is no menu to show
 gpt-writeback=on	# write bootonce back, as gptboot does
 lua=fs0:\boot\lua\loader.lua
 kenv.vfs.root.mountfrom=ufs:/dev/ada0p2		# a FreeBSD tunable
+kenv.module_path=/boot/modules;/boot/kernel	# where modules are looked for
 ```
 
 `consdev` is worth a note: `boot.cfg` has that key too, but nothing in

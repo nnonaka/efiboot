@@ -148,8 +148,7 @@ int	 fbsd_module_load(struct fbsd_kernel *, const char *);
 
 /* src/fbsd_moddep.c */
 int		fbsd_module_load_path(struct fbsd_kernel *, const char *);
-int		fbsd_module_load_deps(struct fbsd_kernel *, const char *,
-		    const char *);
+int		fbsd_module_load_deps(struct fbsd_kernel *, const char *);
 void		fbsd_moddep_reset(void);
 int	 fbsd_modules_load(struct fbsd_kernel *);
 bool	 fbsd_module_named(const struct fbsd_kernel *, const char *);

@@ -19,6 +19,14 @@
  * stand/common/module.c (mod_search_hints).  Before this, a module with
  * dependencies had to be named by hand, in order.
  *
+ * Where to look is "module_path", the same semicolon-separated list
+ * FreeBSD's loader keeps in its environment and defaults to
+ * "/boot/kernel;/boot/modules".  Here the default is the directory the
+ * kernel came from, then /boot/modules beside it, and an entry with no
+ * "dev:" of its own is taken on the kernel's device -- a path list written
+ * for a FreeBSD root ("/boot/kernel;/boot/modules;/usr/local/modules") says
+ * what it means without having to name hd1a: three times.
+ *
  * The awkward part is that a .ko is a relocatable object: the pointers in
  * that set and inside each mod_metadata are zero in the file, and what they
  * point at is in the RELA sections.  Nothing is relocated at this stage --
@@ -34,6 +42,21 @@
 #include <lib/libsa/stand.h>
 
 #include "efifreebsd.h"
+#include "kenv.h"
+
+/* Does this file open?  The search tries one directory after another. */
+static bool
+fbsd_file_exists(const char *path)
+{
+	int fd;
+
+	fd = open(path, 0);
+	if (fd < 0)
+		return false;
+	(void)close(fd);
+
+	return true;
+}
 
 #define MDT_DEPEND	1		/* sys/sys/module.h */
 #define MDT_MODULE	2
@@ -50,8 +73,8 @@
 static char	fbsd_provided[FBSD_MAXPROVIDED][32];
 static int	fbsd_nprovided;
 
-static int	fbsd_moddep_load(struct fbsd_kernel *, const char *dir,
-		    const char *modname, int depth);
+static int	fbsd_moddep_load(struct fbsd_kernel *, const char *modname,
+		    int depth);
 
 /*
  * A section of the module, by name.  The names are in the section header
@@ -169,7 +192,7 @@ fbsd_provided_add(const char *name)
  */
 static void
 fbsd_moddep_walk(struct fbsd_kernel *k, const struct fbsd_module *mod,
-    const char *dir, int depth)
+    int depth)
 {
 	const Elf64_Shdr *set;
 	uint64_t p, mdaddr, nameaddr;
@@ -206,7 +229,7 @@ fbsd_moddep_walk(struct fbsd_kernel *k, const struct fbsd_module *mod,
 			if (strcmp(name, "kernel") == 0 ||
 			    fbsd_provided_has(name))
 				break;
-			(void)fbsd_moddep_load(k, dir, name, depth + 1);
+			(void)fbsd_moddep_load(k, name, depth + 1);
 			break;
 		default:
 			break;
@@ -298,12 +321,95 @@ out:
  * name ("opensolaris"), not a file: the hints say which file has it, and
  * failing that "<name>.ko" is tried, as FreeBSD falls back to doing.
  */
-static int
-fbsd_moddep_load(struct fbsd_kernel *k, const char *dir, const char *modname,
-    int depth)
+/*
+ * One entry of module_path, made absolute: an entry with a device of its
+ * own ("hd1a:/boot/kernel") is taken as it stands, and one without
+ * ("/boot/modules") is taken on the device the kernel came from.  Trailing
+ * slashes go, as moduledir_rebuild() drops them.
+ */
+static bool
+fbsd_modpath_entry(const char *kernel, const char *entry, size_t len,
+    char *buf, size_t buflen)
 {
-	char file[PATH_MAX], path[PATH_MAX];
-	int error, nmod;
+	const char *colon;
+	size_t devlen;
+
+	while (len > 1 && entry[len - 1] == '/')
+		len--;
+	if (len == 0)
+		return false;
+
+	if (memchr(entry, ':', len) != NULL) {
+		if (len >= buflen)
+			return false;
+		memcpy(buf, entry, len);
+		buf[len] = '\0';
+		return true;
+	}
+
+	colon = strchr(kernel, ':');
+	if (colon == NULL)
+		return false;
+	devlen = (size_t)(colon - kernel) + 1;
+	if (devlen + len >= buflen)
+		return false;
+
+	memcpy(buf, kernel, devlen);
+	memcpy(buf + devlen, entry, len);
+	buf[devlen + len] = '\0';
+
+	return true;
+}
+
+/*
+ * The directories to search, in order: "module_path" if the environment has
+ * one, else the kernel's own directory and /boot/modules beside it.  Each
+ * call hands back one entry; "n" counts from zero.
+ */
+static bool
+fbsd_modpath_nth(struct fbsd_kernel *k, int n, char *buf, size_t buflen)
+{
+	const char *path, *cp, *ep;
+	const char *slash;
+	int i;
+
+	path = kenv_get("module_path");
+	if (path == NULL) {
+		slash = strrchr(k->name, '/');
+		if (slash == NULL)
+			return false;
+		if (n == 0) {
+			if ((size_t)(slash - k->name) >= buflen)
+				return false;
+			memcpy(buf, k->name, (size_t)(slash - k->name));
+			buf[slash - k->name] = '\0';
+			return true;
+		}
+		if (n == 1)
+			return fbsd_modpath_entry(k->name, "/boot/modules",
+			    sizeof("/boot/modules") - 1, buf, buflen);
+		return false;
+	}
+
+	for (i = 0, ep = path; *ep != '\0'; i++) {
+		cp = ep;
+		while (*ep != '\0' && *ep != ';')
+			ep++;
+		if (i == n)
+			return fbsd_modpath_entry(k->name, cp,
+			    (size_t)(ep - cp), buf, buflen);
+		if (*ep == ';')
+			ep++;
+	}
+
+	return false;
+}
+
+static int
+fbsd_moddep_load(struct fbsd_kernel *k, const char *modname, int depth)
+{
+	char dir[PATH_MAX], file[PATH_MAX], path[PATH_MAX];
+	int error, nmod, n;
 
 	if (depth > 8) {
 		printf("boot: %s: dependencies nested too deep\n", modname);
@@ -312,12 +418,26 @@ fbsd_moddep_load(struct fbsd_kernel *k, const char *dir, const char *modname,
 	if (fbsd_provided_has(modname))
 		return 0;
 
-	if (!fbsd_hints_lookup(dir, modname, file, sizeof(file)))
-		snprintf(file, sizeof(file), "%s.ko", modname);
+	/* The first directory in module_path that has it. */
+	path[0] = '\0';
+	for (n = 0; fbsd_modpath_nth(k, n, dir, sizeof(dir)); n++) {
+		if (!fbsd_hints_lookup(dir, modname, file, sizeof(file)))
+			snprintf(file, sizeof(file), "%s.ko", modname);
 
-	if ((size_t)snprintf(path, sizeof(path), "%s/%s", dir, file) >=
-	    sizeof(path))
-		return ENAMETOOLONG;
+		if ((size_t)snprintf(path, sizeof(path), "%s/%s", dir, file) >=
+		    sizeof(path)) {
+			path[0] = '\0';
+			continue;
+		}
+		if (fbsd_file_exists(path))
+			break;
+		path[0] = '\0';
+	}
+
+	if (path[0] == '\0') {
+		printf("boot: %s: not found in module_path\n", modname);
+		return ENOENT;
+	}
 
 	/*
 	 * strdup: fbsd_module_load() keeps the pointer and it becomes
@@ -335,7 +455,7 @@ fbsd_moddep_load(struct fbsd_kernel *k, const char *dir, const char *modname,
 	 */
 	fbsd_provided_add(modname);
 	if (k->nmod > nmod)
-		fbsd_moddep_walk(k, &k->mod[nmod], dir, depth);
+		fbsd_moddep_walk(k, &k->mod[nmod], depth);
 
 	return 0;
 }
@@ -346,11 +466,10 @@ fbsd_moddep_load(struct fbsd_kernel *k, const char *dir, const char *modname,
  * depending on it is not loaded twice.
  */
 int
-fbsd_module_load_deps(struct fbsd_kernel *k, const char *dir,
-    const char *modname)
+fbsd_module_load_deps(struct fbsd_kernel *k, const char *modname)
 {
 
-	return fbsd_moddep_load(k, dir, modname, 0);
+	return fbsd_moddep_load(k, modname, 0);
 }
 
 /*
@@ -362,8 +481,6 @@ fbsd_module_load_deps(struct fbsd_kernel *k, const char *dir,
 int
 fbsd_module_load_path(struct fbsd_kernel *k, const char *path)
 {
-	char dir[PATH_MAX];
-	const char *slash;
 	int error, nmod;
 
 	nmod = k->nmod;
@@ -371,13 +488,7 @@ fbsd_module_load_path(struct fbsd_kernel *k, const char *path)
 	if (error != 0 || k->nmod == nmod)
 		return error;
 
-	slash = strrchr(path, '/');
-	if (slash == NULL || (size_t)(slash - path) >= sizeof(dir))
-		return 0;			/* no directory to search */
-	memcpy(dir, path, (size_t)(slash - path));
-	dir[slash - path] = '\0';
-
-	fbsd_moddep_walk(k, &k->mod[nmod], dir, 0);
+	fbsd_moddep_walk(k, &k->mod[nmod], 0);
 
 	return 0;
 }

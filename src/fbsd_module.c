@@ -230,20 +230,8 @@ fbsd_modules_load(struct fbsd_kernel *k)
 		 */
 		if (strchr(path, '/') != NULL)
 			error = fbsd_module_load_path(k, strdup_sa(path));
-		else {
-			char dir[PATH_MAX];
-			const char *slash = strrchr(k->name, '/');
-
-			if (slash == NULL)
-				return EINVAL;
-			dirlen = (size_t)(slash - k->name);
-			if (dirlen >= sizeof(dir))
-				return ENAMETOOLONG;
-			memcpy(dir, k->name, dirlen);
-			dir[dirlen] = '\0';
-			error = fbsd_module_load_deps(k, dir,
-			    strdup_sa(path));
-		}
+		else
+			error = fbsd_module_load_deps(k, path);
 		if (error != 0)
 			return error;
 	}

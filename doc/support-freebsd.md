@@ -132,7 +132,32 @@ resolved one at a time against the relocation entries and the symbol table,
 as `obj_reloc_ptr()` does in `stand/common/load_elf_obj.c`.
 
 A dependency on `kernel` is skipped, since that is not a file; anything
-already loaded is skipped; and the search stops at eight levels deep.
+already loaded is skipped; and the search stops at eight levels deep. A
+dependency that cannot be found is reported and the boot goes on; a
+`module=` that cannot be found stops it, since that one was asked for.
+
+#### Where modules are looked for
+
+`module_path`, the same semicolon-separated list FreeBSD's loader keeps,
+read from the kernel environment — so `loader.conf`, `kenv.module_path=` in
+`efiboot.cfg`, or `set` at the prompt:
+
+```
+> set module_path=/boot/modules;/boot/kernel
+> show module_path
+module_path="/boot/modules;/boot/kernel"	(set)
+```
+
+Each directory is tried in turn, through its own `linker.hints`, and the
+first that has the module wins. With nothing set the list is the directory
+the kernel came from, then `/boot/modules` beside it — FreeBSD's default is
+`/boot/kernel;/boot/modules`, which is the same two places for an ordinary
+installation.
+
+An entry with a device of its own (`hd1a:/boot/kernel`) is taken as it
+stands; one without (`/boot/modules`) is taken on the device the kernel came
+from. That is what lets a path list written for a FreeBSD root be used
+unchanged, without naming `hd1a:` in every entry.
 
 ### The kernel environment
 
