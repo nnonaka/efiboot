@@ -1,3 +1,5 @@
+SPDX-License-Identifier: BSD-2-Clause
+
 Copyright (c) 2026 Naomichi Nonaka
 
 Redistribution and use in source and binary forms, with or without
@@ -23,19 +25,5 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 --
 
-This covers the files written for this packaging: the build (Makefile,
-mk/), the local sources in src/ that were written here, tools/, tests/,
-doc/, patches/ and the README.
-
-It does not cover the vendored code, which keeps the licence it came
-with.  sys/ and common/ are NetBSD, two- and three-clause BSD; the gnu-efi
-snapshot under sys/external/bsd/gnu-efi/dist has its own LICENSE file
-(BSD-3-Clause for inc/ and lib/, GPL-2.0-or-later OR BSD-3-Clause for
-gnuefi/); common/dist/zlib is zlib's licence; sys/external/bsd/libfdt is
-GPL-2.0-or-later OR BSD-2-Clause; the compiler-rt builtins are dual MIT
-and University of Illinois; and freebsd/ is FreeBSD's ZFS reader, which is
-two-clause BSD except for the parts under freebsd/sys/cddl, which are
-CDDL; and lua/ is Lua itself, MIT, built only with EFIBOOT_LUA=yes.  Six files in src/ -- conf.c, devopen.c, efiblock.c, efinet_pxe.c,
-ext2fs.c and prompt.c -- are copies of NetBSD sources with local changes,
-and keep the copyright notices they came with; their head comments say
-which file each one is a copy of.  See doc/licence.md.
+This covers what was written for this packaging; the vendored code keeps the
+licence it came with.  What covers what, file by file: doc/licence.md.
