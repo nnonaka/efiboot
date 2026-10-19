@@ -197,7 +197,7 @@ careful about it:
 * the entry is found by its own GUID, with its type GUID checked too, so a
   table that changed under this loader cannot have the wrong entry
   rewritten;
-* `gpt-writeback off` turns it all off, as a command or a `boot.cfg` line.
+* `gpt-writeback off` turns it all off, as a command or an `efiboot.cfg` line.
   The attributes are still read and shown, nothing is written, and
   `bootonce` keeps its old meaning.
 

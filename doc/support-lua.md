@@ -30,7 +30,7 @@ lua> .
 | `lua` | the interpreter, a line at a time. A line that is an expression prints its value, as `lua(1)` does; `.` leaves |
 | `lua <file>` | run a script — `lua fs0:\boot\lua\boot.lua`, `lua hd0a:/boot/lua/boot.lua` |
 | `lua -e <chunk>` | run one line |
-| `lua=<file>` in `boot.cfg` | run a script while `boot.cfg` is being read, before the banner and the menu — the only point at which a script can act before anything is booted |
+| `lua=<file>` in `efiboot.cfg` | run a script while the configuration is being read, before the banner and the menu — the only point at which a script can act before anything is booted |
 
 An error is reported and the prompt comes back; it does not take the loader
 down.
@@ -121,8 +121,8 @@ a broken menu still offers to boot. One that loads and then fails has
 already run, and does not get a second menu on top of it.
 
 The menu can also be run by hand (`lua fs0:\boot\lua\loader.lua`) or from
-`boot.cfg` (`lua=fs0:\boot\lua\loader.lua`), which is how to have it even
-when a `boot.cfg` with `menu=` entries exists.
+`efiboot.cfg` (`lua=fs0:\boot\lua\loader.lua`), which is how to have it
+even when a `boot.cfg` with `menu=` entries exists.
 
 ### What the menu is made of
 
@@ -247,7 +247,7 @@ Under OVMF, with `EFIBOOT_LUA=yes`:
   device, its ostype and its `bootme` — the same four lines `lspart` gives;
 * integer arithmetic through the int64 number type: `7 // 2 = 3`,
   `7 % 2 = 1`, `2^10 = 1024`;
-* `lua=fs0:\boot\lua\auto.lua` in `boot.cfg`, which ran before the banner
+* `lua=fs0:\boot\lua\auto.lua` in the configuration, which ran before the banner
   and saw the disks, including the partition with `bootonce` set;
 * the menu: installed with `make esp`, it ran by itself at the point
   `ps-menu` would have, drew the four partitions of a test disk with `->` on

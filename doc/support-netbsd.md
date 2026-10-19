@@ -35,7 +35,7 @@ upstream parses it — `menu=`, `default=`, `timeout=`, `banner=`, `userconf=`
 differs: next to the loader first, then the root of the loader's file system
 (upstream's only candidate), then the device the kernel is expected on, which
 is where an installation keeps it. See
-[Where boot.cfg comes from](commands.md#where-bootcfg-comes-from). The commands are the vendored
+[where the configuration comes from](commands.md#where-the-configuration-comes-from). The commands are the vendored
 `boot.c` table: `boot`, `consdev`, `dev`, `devpath`, `efivar`, `fs`/`initrd`,
 `gop`, `load`/`load_mods`/`unload`/`modules`, `ls`, `mem`, `memmap`, `menu`,
 `quit`, `reboot`/`reset`, `rndseed`, `root`, `setup`, `userconf`, `version`,
@@ -195,7 +195,7 @@ always.
 To turn it off:
 
 ```
-show-ps-menu=off		in boot.cfg
+show-ps-menu=off		in efiboot.cfg
 show-ps-menu off		at the prompt
 show-ps-menu			says which it is
 ```

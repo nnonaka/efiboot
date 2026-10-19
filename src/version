@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.0 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 1.1 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -25,3 +25,13 @@ src/, the systems it can boot -- and not the upstream loader.
 	boot support, ext2/ext4 reading, DHCP and TFTP left to the firmware,
 	boot.cfg looked for in three places, and the "lspart", "ps-menu" and
 	"show-ps-menu" commands.
+1.1:	Configuration split in two: efiboot.cfg, this loader's own, read
+	whatever is being booted, and boot.cfg, which is NetBSD's and is
+	read after it only when NetBSD or MINIX is what the machine boots.
+	consdev=, timeout=, show-ps-menu=, gpt-writeback= and lua= belong to
+	the first; a boot.cfg that still carries one of ours keeps working
+	and says where it belongs now.  Also since 1.0: the GPT boot
+	attributes shown by "lspart" and used by "ps-menu" the way FreeBSD's
+	gptboot uses them, bootonce written back as gptboot writes it
+	("gpt-writeback"), and an optional Lua interpreter with a menu in it
+	(EFIBOOT_LUA=yes, "lua", /boot/lua/loader.lua).

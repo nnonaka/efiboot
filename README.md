@@ -42,7 +42,7 @@ hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  bootme
 | --- | --- |
 | `lspart` | the partitions this loader can boot from: device name, label, partition type, the system found on it, and the GPT boot attributes |
 | `ps-menu [seconds]` | the same as a numbered menu, with the default taken from those attributes by FreeBSD `gptboot`'s rule. It also runs by itself when there is no menu to show, instead of counting down to `netbsd` on a disk that may not have one |
-| `show-ps-menu`, `gpt-writeback` | `{on\|off}`, and `boot.cfg` keys. The second decides whether booting a `bootonce` partition writes the GPT back — the only disk write in this tree |
+| `show-ps-menu`, `gpt-writeback` | `{on\|off}`, and `efiboot.cfg` keys. The second decides whether booting a `bootonce` partition writes the GPT back — the only disk write in this tree |
 | `version` | upstream's, plus what this binary was built from and with |
 | `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes`. With it, a `/boot/lua/loader.lua` draws the menu, the way FreeBSD's does |
 
@@ -52,10 +52,10 @@ with:
 
 ```
 >> NetBSD/amd64 EFI Boot (x64)
->> Revision 1.0 (Sun Oct 18 20:58:35 UTC 2026)
+>> Revision 1.1 (Mon Oct 19 06:24:23 UTC 2026)
 
 > version
-Version         : 1.0 (Sun Oct 18 20:58:35 UTC 2026) (11.0)
+Version         : 1.1 (Mon Oct 19 06:24:23 UTC 2026) (11.0)
 EFI             : 2.70
 Firmware        : Ubuntu distribution of EDK II (rev 0x10000)
 Config path     : fs0:boot.cfg
@@ -69,15 +69,19 @@ gpt-writeback   : on
 ```
 
 The `...` is upstream's own middle — OS indications, ACPI, SMBIOS, GOP —
-which depends on the firmware rather than on this build. `Revision 1.0` is
+which depends on the firmware rather than on this build. `Revision 1.1` is
 this build's version, from [src/version](src/version), and `Base` is the
 upstream revision it was built from; the two numbers are separate because
 what this tree is — the local sources, the systems it boots — has its own
 history. The last two lines are state rather than build facts: `boot.cfg` or
 the prompt may have turned either off.
 
-`boot.cfg` is looked for in three places rather than upstream's one: next to
-the loader, at the root of its file system, and on the device the kernel is
+Configuration comes in two files. `efiboot.cfg` is this loader's own —
+console, countdown, `show-ps-menu`, `gpt-writeback`, `lua` — and is always
+read. `boot.cfg` is NetBSD's, and is read after it only when NetBSD or MINIX
+is what the machine boots, since nothing in it is about FreeBSD or Linux.
+Both are looked for in three places rather than upstream's one: next to the
+loader, at the root of its file system, and on the device the kernel is
 expected on. [doc/commands.md](doc/commands.md) has all of this in full.
 
 ## Where the details are
