@@ -23,7 +23,9 @@
  *	show-ps-menu {on|off}		default on
  *
  * as a boot.cfg line or a command.  See psmenu_auto() at the end of this
- * file and src/bootcfg.c.
+ * file and src/bootcfg.c.  With EFIBOOT_LUA=yes, a
+ * /boot/lua/loader.lua takes the place of this menu -- see
+ * src/lua_efiboot.c and doc/support-lua.md.
  *
  * Booting an entry that has bootonce writes the GPT back the way gptboot
  * does -- see psmenu_writeback() below and src/gptwrite.c, and
@@ -125,8 +127,19 @@ psmenu_find(const char *dev, const char * const *cand, size_t ncand,
 	return false;
 }
 
-static void
-psmenu_boot(const struct psmenu_entry *e)
+/*
+ * What booting an entry means, as a command line: which kernel each system
+ * keeps and where.  Split out of psmenu_boot() so that the per-system
+ * knowledge stays in one place and a menu written in Lua can show it --
+ * psmenu_bootcmd_dev() below is how src/lua_efiboot.c reaches it, by device
+ * name, so that struct psmenu_entry stays inside this file.
+ *
+ * MINIX is the one that does not fit in a line: its modules have to be
+ * loaded before the kernel, so this gives what will be multibooted and
+ * psmenu_boot() below does the loading.
+ */
+static bool
+psmenu_bootcmd(const struct psmenu_entry *e, char *buf, size_t buflen)
 {
 	static const char * const netbsd[] = { "/netbsd", "/onetbsd" };
 	/* not "linux": gcc has that as a predefined macro */
@@ -135,38 +148,60 @@ psmenu_boot(const struct psmenu_entry *e)
 		"/boot/initramfs*", "/boot/initrd.img*", "/boot/initrd*",
 		"/initrd.img", "/initrd",
 	};
-	char cmd[PATH_MAX], kernel[PATH_MAX], extra[PATH_MAX];
+	char kernel[PATH_MAX], extra[PATH_MAX];
 
 	if (strcmp(e->ostype, "NetBSD") == 0) {
 		if (!psmenu_find(e->dev, netbsd, __arraycount(netbsd),
 		    kernel, sizeof(kernel)))
-			goto gone;
-		snprintf(cmd, sizeof(cmd), "%s:%s", e->dev, kernel);
-		printf("ps-menu: boot %s\n", cmd);
-		command_boot(cmd);
-		return;
+			return false;
+		snprintf(buf, buflen, "%s:%s", e->dev, kernel);
+		return true;
 	}
 
 	if (strcmp(e->ostype, "FreeBSD") == 0) {
-		snprintf(cmd, sizeof(cmd), "%s:/boot/kernel/kernel", e->dev);
-		printf("ps-menu: boot %s\n", cmd);
-		command_boot(cmd);
-		return;
+		snprintf(buf, buflen, "%s:/boot/kernel/kernel", e->dev);
+		return true;
 	}
 
 	if (strcmp(e->ostype, "Linux") == 0) {
 		if (!psmenu_find(e->dev, lnx, __arraycount(lnx),
 		    kernel, sizeof(kernel)))
-			goto gone;
+			return false;
 		if (psmenu_find(e->dev, initrd, __arraycount(initrd),
 		    extra, sizeof(extra)))
-			snprintf(cmd, sizeof(cmd), "%s:%s initrd=%s:%s",
+			snprintf(buf, buflen, "%s:%s initrd=%s:%s",
 			    e->dev, kernel, e->dev, extra);
 		else
-			snprintf(cmd, sizeof(cmd), "%s:%s", e->dev, kernel);
-		printf("ps-menu: boot %s\n", cmd);
-		printf("ps-menu: Linux usually wants a root= argument too\n");
-		command_boot(cmd);
+			snprintf(buf, buflen, "%s:%s", e->dev, kernel);
+		return true;
+	}
+
+#ifdef EFIBOOT_MULTIBOOT2
+	if (strcmp(e->ostype, "MINIX") == 0) {
+		snprintf(buf, buflen, "%s:/boot/minix_default/kernel", e->dev);
+		return true;
+	}
+#endif
+
+	return false;
+}
+
+static void
+psmenu_boot(const struct psmenu_entry *e)
+{
+	char cmd[PATH_MAX];
+#ifdef EFIBOOT_MULTIBOOT2
+	char extra[PATH_MAX];
+#endif
+
+	if (!psmenu_bootcmd(e, cmd, sizeof(cmd))) {
+		if (strcmp(e->ostype, "NetBSD") == 0 ||
+		    strcmp(e->ostype, "Linux") == 0)
+			printf("ps-menu: %s: the %s kernel is no longer "
+			    "there\n", e->dev, e->ostype);
+		else
+			printf("ps-menu: %s: nothing here boots %s\n", e->dev,
+			    e->ostype);
 		return;
 	}
 
@@ -175,8 +210,6 @@ psmenu_boot(const struct psmenu_entry *e)
 		snprintf(extra, sizeof(extra), "%s:/boot/minix_default/mod*",
 		    e->dev);
 		module_add_glob(extra);
-		snprintf(cmd, sizeof(cmd), "%s:/boot/minix_default/kernel",
-		    e->dev);
 		printf("ps-menu: multiboot2 %s\n", cmd);
 		printf("ps-menu: MINIX usually wants a rootdevname= argument "
 		    "too\n");
@@ -185,12 +218,10 @@ psmenu_boot(const struct psmenu_entry *e)
 	}
 #endif
 
-	printf("ps-menu: %s: nothing here boots %s\n", e->dev, e->ostype);
-	return;
-
-gone:
-	printf("ps-menu: %s: the %s kernel is no longer there\n", e->dev,
-	    e->ostype);
+	printf("ps-menu: boot %s\n", cmd);
+	if (strcmp(e->ostype, "Linux") == 0)
+		printf("ps-menu: Linux usually wants a root= argument too\n");
+	command_boot(cmd);
 }
 
 /*
@@ -364,6 +395,52 @@ psmenu_run(int timeout, bool quiet)
 	psmenu_boot_entry(&menu.entry[choice - 1]);
 }
 
+/*
+ * For src/lua_efiboot.c: a menu written in Lua asks what the partitions are
+ * and what each would boot (loader.bootcommand), then asks for one to be
+ * booted (loader.boot) -- which goes through psmenu_boot_entry(), so the
+ * gptboot write-back happens there exactly as it does for this menu.
+ */
+static bool
+psmenu_entry_find(const char *devname, struct psmenu_entry *out)
+{
+	struct psmenu menu;
+	int i;
+
+	memset(&menu, 0, sizeof(menu));
+	efi_block_foreach_part(psmenu_collect, &menu);
+
+	for (i = 0; i < menu.n; i++)
+		if (strcmp(menu.entry[i].dev, devname) == 0) {
+			*out = menu.entry[i];
+			return true;
+		}
+
+	return false;
+}
+
+bool
+psmenu_bootcmd_dev(const char *devname, char *buf, size_t buflen)
+{
+	struct psmenu_entry e;
+
+	return psmenu_entry_find(devname, &e) &&
+	    psmenu_bootcmd(&e, buf, buflen);
+}
+
+void
+psmenu_boot_dev(const char *devname)
+{
+	struct psmenu_entry e;
+
+	if (!psmenu_entry_find(devname, &e)) {
+		printf("ps-menu: %s: not a bootable partition\n", devname);
+		return;
+	}
+
+	psmenu_boot_entry(&e);
+}
+
 void
 command_psmenu(char *arg)
 {
@@ -423,6 +500,16 @@ psmenu_auto(void)
 {
 	if (!psmenu_show)
 		return;
+
+#ifdef EFIBOOT_LUA
+	/*
+	 * A menu written in Lua, where FreeBSD's loader keeps one, takes
+	 * precedence: it is there because someone put it there.  Without one
+	 * -- the usual case -- this is the menu.
+	 */
+	if (lua_automenu())
+		return;
+#endif
 
 	psmenu_run(PSMENU_TIMEOUT, true);
 }

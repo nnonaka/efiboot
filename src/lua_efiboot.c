@@ -27,6 +27,10 @@
  *	loader.delay(seconds)
  *	loader.bootdev()		the device a kernel is expected on
  *	loader.version()		{name, rev, kernrev}
+ *	loader.bootcommand(dev)		what ps-menu would boot there
+ *	loader.boot(dev)		boot it, as ps-menu would
+ *	loader.clear()			clear the screen
+ *	loader.dofile(path)		run another script, return its value
  *
  * There is no loader.getenv(): upstream efiboot has no environment to read,
  * unlike FreeBSD's loader, where the kernel environment is the main thing
@@ -44,6 +48,7 @@
 #include <sys/param.h>
 
 #include "efiboot.h"
+#include "efifile.h"
 #include "efiblock.h"
 #include "lspart.h"
 
@@ -141,6 +146,8 @@ lua_efi_abort(const char *what)
 }
 
 static lua_State	*efi_lua;
+
+static bool	efi_lua_loadfile(lua_State *, const char *);
 
 /*
  * libsa has alloc()/dealloc() rather than realloc(), which is no loss: Lua
@@ -375,10 +382,82 @@ lua_loader_delay(lua_State *L)
 	return 0;
 }
 
+/*
+ * loader.clear() -- the firmware's own clear, which is what boot.c uses for
+ * the vendored menu.  A menu that cannot clear the screen is not much of a
+ * menu, and escape sequences are not reliable across firmware consoles.
+ */
+static int
+lua_loader_clear(lua_State *L __unused)
+{
+
+	(void)uefi_call_wrapper(ST->ConOut->ClearScreen, 1, ST->ConOut);
+
+	return 0;
+}
+
+/*
+ * loader.bootcommand(dev) -- what ps-menu would boot on that partition, as
+ * a string, or nil.  src/psmenu.c keeps the per-system knowledge.
+ */
+static int
+lua_loader_bootcommand(lua_State *L)
+{
+	const char *dev = luaL_checkstring(L, 1);
+	char cmd[PATH_MAX];
+
+	if (!psmenu_bootcmd_dev(dev, cmd, sizeof(cmd))) {
+		lua_pushnil(L);
+		return 1;
+	}
+
+	lua_pushstring(L, cmd);
+
+	return 1;
+}
+
+/*
+ * loader.boot(dev) -- boot that partition the way ps-menu does, modules,
+ * multiboot2, GPT write-back and all.  It does not come back unless the
+ * boot failed.
+ */
+static int
+lua_loader_boot(lua_State *L)
+{
+	const char *dev = luaL_checkstring(L, 1);
+
+	psmenu_boot_dev(dev);
+
+	return 0;
+}
+
+/*
+ * loader.dofile(path) -- run another script and hand back what it returns,
+ * so that a menu can be split into modules the way FreeBSD's /boot/lua is.
+ * Lua's own require() needs a package searcher and an io library; this is
+ * the one line of it that matters here.
+ */
+static int
+lua_loader_dofile(lua_State *L)
+{
+	const char *path = luaL_checkstring(L, 1);
+
+	if (!efi_lua_loadfile(L, path))
+		return luaL_error(L, "cannot read %s", path);
+
+	lua_call(L, 0, 1);
+
+	return 1;
+}
+
 static const luaL_Reg loader_lib[] = {
 	{ "printf",	lua_loader_printf },
 	{ "command",	lua_loader_command },
 	{ "bootdev",	lua_loader_bootdev },
+	{ "boot",	lua_loader_boot },
+	{ "bootcommand", lua_loader_bootcommand },
+	{ "clear",	lua_loader_clear },
+	{ "dofile",	lua_loader_dofile },
 	{ "version",	lua_loader_version },
 	{ "partitions",	lua_loader_partitions },
 	{ "ls",		lua_loader_ls },
@@ -446,61 +525,75 @@ efi_lua_dostring(lua_State *L, const char *chunk, const char *name)
 }
 
 /*
- * A script off any device this loader can read.  Read in chunks and grown
- * rather than sized first: the firmware's own file system (fs0:) has no
- * stat, so the size is not there to ask for, and a boot script is small
- * enough that it does not matter.
+ * A script off any device this loader can read, left on the stack as a
+ * function.  Read in chunks and grown rather than sized first: the
+ * firmware's own file system (fs0:) has no stat, so the size is not there
+ * to ask for, and a boot script is small enough that it does not matter.
  */
 #define LUA_CHUNK	4096
 
-static void
-efi_lua_dofile(lua_State *L, const char *path)
+static bool
+efi_lua_loadfile(lua_State *L, const char *path)
 {
 	char *buf = NULL, *nbuf;
 	size_t len = 0, cap = 0;
 	ssize_t n;
-	int fd, status;
+	int fd;
+	bool ok = false;
 
 	fd = open(path, 0);
-	if (fd < 0) {
-		printf("lua: open %s: %s\n", path, strerror(errno));
-		return;
-	}
+	if (fd < 0)
+		return false;
 
 	for (;;) {
 		if (len == cap) {
 			cap += LUA_CHUNK;
 			nbuf = realloc(buf, cap + 1);
-			if (nbuf == NULL) {
-				printf("lua: %s: out of memory\n", path);
+			if (nbuf == NULL)
 				goto out;
-			}
 			buf = nbuf;
 		}
 		n = read(fd, buf + len, cap - len);
-		if (n < 0) {
-			printf("lua: read %s: %s\n", path, strerror(errno));
+		if (n < 0)
 			goto out;
-		}
 		if (n == 0)
 			break;
 		len += (size_t)n;
 	}
 
-	if (len == 0) {
-		printf("lua: %s: empty\n", path);
+	if (len == 0)
 		goto out;
-	}
 	buf[len] = '\0';
 
-	status = luaL_loadbuffer(L, buf, len, path);
-	if (status == LUA_OK)
-		status = lua_pcall(L, 0, 0, 0);
-	efi_lua_report(L, status);
+	ok = luaL_loadbuffer(L, buf, len, path) == LUA_OK;
+	if (!ok)
+		efi_lua_report(L, LUA_ERRSYNTAX);
 
 out:
 	(void)close(fd);
 	free(buf);
+
+	return ok;
+}
+
+/*
+ * The same, run: for the "lua <file>" command and for "lua=" in boot.cfg.
+ */
+static void
+efi_lua_dofile(lua_State *L, const char *path)
+{
+
+	if (!efi_lua_loadfile(L, path)) {
+		printf("lua: %s: cannot read it\n", path);
+		return;
+	}
+
+	/*
+	 * The chunk is given its own path as "...", so that a script can find
+	 * a module beside it whichever device and spelling it was reached by.
+	 */
+	lua_pushstring(L, path);
+	efi_lua_report(L, lua_pcall(L, 1, 0, 0));
 }
 
 /*
@@ -575,6 +668,64 @@ command_lua(char *arg)
 		efi_lua_dostring(L, arg, "=(command line)");
 	} else
 		efi_lua_dofile(L, arg);
+}
+
+/*
+ * The menu script, where FreeBSD's loader keeps its own: /boot/lua/loader.lua
+ * on the file system this .efi came from, else on the device the kernel is
+ * expected on.  src/psmenu.c calls this before falling back to its built-in
+ * menu, so a tree with a script in it gets the script and one without
+ * behaves exactly as before.
+ *
+ * Only a path that opens is run, and a script that returns leaves the
+ * loader to carry on as it would have.
+ */
+bool
+lua_automenu(void)
+{
+	char path[PATH_MAX];
+	const char *dev;
+	lua_State *L;
+	int fd;
+
+	if (efi_bootdp != NULL &&
+	    efi_file_path(efi_bootdp, "\\boot\\lua\\loader.lua", path,
+	    sizeof(path)) == 0 && (fd = open(path, 0)) >= 0) {
+		(void)close(fd);
+		goto found;
+	}
+
+	dev = get_default_device();
+	if (dev == NULL || dev[0] == '\0')
+		return false;
+	if ((size_t)snprintf(path, sizeof(path), "%s:/boot/lua/loader.lua",
+	    dev) >= sizeof(path))
+		return false;
+	if ((fd = open(path, 0)) < 0)
+		return false;
+	(void)close(fd);
+
+found:
+	L = efi_lua_open();
+	if (L == NULL)
+		return false;
+
+	printf("lua: %s\n", path);
+
+	/*
+	 * A script that will not even load -- a syntax error, an unreadable
+	 * file -- is no menu, so say false and let the built-in one run: a
+	 * machine with a typo in its menu should still offer to boot.  One
+	 * that loads and then fails has run, and may have done something, so
+	 * it does not get a second menu on top.
+	 */
+	if (!efi_lua_loadfile(L, path))
+		return false;
+
+	lua_pushstring(L, path);
+	efi_lua_report(L, lua_pcall(L, 1, 0, 0));
+
+	return true;
 }
 
 /*

@@ -110,6 +110,8 @@ tools/update-freebsd-zfs.sh   re-vendor FreeBSD's ZFS reader
 tools/update-lua.sh      re-vendor Lua and FreeBSD's glue for it
 lua/                     upstream Lua 5.4, vendored unmodified
                          (EFIBOOT_LUA=yes)
+boot/lua/                the menu scripts, loader.lua and menu.lua, which
+                         "make esp" installs when Lua is built in
 freebsd/                 that reader, vendored unmodified
 src/zfs/                 the glue: disk reads, a device and a file system
 patches/gnu-efi/         the local changes to gnu-efi

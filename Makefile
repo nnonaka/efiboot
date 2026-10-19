@@ -457,6 +457,14 @@ esp: $(O)/$(PROG)
 	$(Q)mkdir -p $(ESP)/EFI/BOOT
 	$(Q)cp $(O)/$(PROG) $(ESP)/EFI/BOOT/$(ESPNAME.$(TARGET))
 	@echo "  ==>     $(ESP)/EFI/BOOT/$(ESPNAME.$(TARGET))"
+ifeq ($(EFIBOOT_LUA),yes)
+#	The menu scripts, where the loader looks for them.  Only with Lua
+#	built in; without it they would be dead weight on the ESP.
+	$(Q)mkdir -p $(ESP)/boot/lua
+	$(Q)cp $(TOPDIR)/boot/lua/loader.lua $(TOPDIR)/boot/lua/menu.lua \
+	    $(ESP)/boot/lua/
+	@echo "  ==>     $(ESP)/boot/lua/{loader,menu}.lua"
+endif
 
 $(O)/ovmf_vars.fd:
 	@test -n "$(OVMF_VARS)" || \

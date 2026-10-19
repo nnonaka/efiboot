@@ -29,6 +29,8 @@ void		part_attrstr(uint64_t, char *, size_t);
 
 /* src/psmenu.c */
 void		command_psmenu(char *);
+bool		psmenu_bootcmd_dev(const char *, char *, size_t);
+void		psmenu_boot_dev(const char *);
 void		command_showpsmenu(char *);
 bool		psmenu_show_enabled(void);
 void		psmenu_auto(void);
@@ -40,6 +42,7 @@ void		command_versionbuild(char *);
 /* src/lua_efiboot.c */
 void		command_lua(char *);
 void		lua_runfile(const char *);
+bool		lua_automenu(void);
 #endif
 
 /* src/gptwrite.c */

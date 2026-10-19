@@ -44,7 +44,7 @@ hd1e   "FreeBSD12"      freebsd-ufs     FreeBSD  bootme
 | `ps-menu [seconds]` | the same as a numbered menu, with the default taken from those attributes by FreeBSD `gptboot`'s rule. It also runs by itself when there is no menu to show, instead of counting down to `netbsd` on a disk that may not have one |
 | `show-ps-menu`, `gpt-writeback` | `{on\|off}`, and `boot.cfg` keys. The second decides whether booting a `bootonce` partition writes the GPT back — the only disk write in this tree |
 | `version` | upstream's, plus what this binary was built from and with |
-| `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes` |
+| `lua` | a Lua interpreter, as FreeBSD's loader has one — off by default, `make EFIBOOT_LUA=yes`. With it, a `/boot/lua/loader.lua` draws the menu, the way FreeBSD's does |
 
 Every knob that decides what a `bootx64.efi` can do is a compile-time one,
 so `version` says which ones this binary has, under the banner it boots

@@ -123,6 +123,12 @@ ps-menu: hd1a (NetBSD)
 ps-menu: boot hd1a:/netbsd
 ```
 
+With `EFIBOOT_LUA=yes` and a `/boot/lua/loader.lua` installed, that script
+is the menu instead — see
+[support-lua.md](support-lua.md#a-menu-the-way-freebsds-loaderlua-is-one).
+It offers the same partitions and boots them the same way; what differs is
+that it can be edited.
+
 ### Which entry is the default
 
 The last column is the GPT boot attributes, and they decide the default by

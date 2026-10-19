@@ -46,6 +46,10 @@ The base and string libraries, and a `loader` table:
 | `loader.partitions()` | what `lspart` lists: a table of `{dev, label, ostype, bootme, bootonce, bootfailed}`, with `ostype` nil when nothing recognisable is on it |
 | `loader.ls(path)` | the names in a directory, as `{name, type}` |
 | `loader.bootdev()` | the device a kernel is expected on |
+| `loader.bootcommand(dev)` | what `ps-menu` would boot there, as a string, or nil |
+| `loader.boot(dev)` | boot it as `ps-menu` would: modules, multiboot2, GPT write-back. Does not return unless it failed |
+| `loader.clear()` | clear the screen (the firmware's own, not escape sequences) |
+| `loader.dofile(path)` | run another script and return its value — what `menu.lua` is loaded with |
 | `loader.version()` | `{name, rev, kernrev}` |
 | `loader.getkey(seconds)` | one keystroke, `""` on timeout |
 | `loader.delay(seconds)` | wait |
@@ -73,6 +77,73 @@ leaves those out of its loader as well, and each is weight in an `.efi`.
 
 A script is a convenience, not a security boundary: everything `lua` can do
 can already be typed at the prompt.
+
+## A menu, the way FreeBSD's loader.lua is one
+
+FreeBSD's loader starts at `/boot/lua/loader.lua`, which pulls in
+`menu.lua` and draws the menu everyone recognises. The same shape is here,
+in [boot/lua/](../boot/lua):
+
+| | |
+| --- | --- |
+| `boot/lua/loader.lua` | the entry point: find `menu.lua` beside it, run the menu |
+| `boot/lua/menu.lua` | the entries, the drawing, the countdown, the booting |
+
+```
+   NetBSD/amd64 EFI Boot (x64)
+   Revision 1.0 (Mon Oct 19 04:19:21 UTC 2026)
+
+      1. hd1a   "L-plain"        Linux
+      2. hd1b   "L-bootme"       Linux    bootme
+   -> 3. hd1c   "L-once"         Linux    bootme bootonce
+      4. hd1d   "L-failed"       Linux    bootfailed
+
+   hd1c:/vmlinuz
+
+   1-4 to choose, RETURN to boot, any other key for the prompt   10s
+```
+
+`make esp EFIBOOT_LUA=yes ESP=/mnt/esp` installs both scripts into
+`/boot/lua` beside the loader. The loader then runs `loader.lua` **in place
+of the built-in `ps-menu`**, at exactly the point `ps-menu` would have run —
+when there is no menu to show and `show-ps-menu` is on. It looks in two
+places, in this order:
+
+| | |
+| --- | --- |
+| 1 | `\boot\lua\loader.lua` on the file system this `.efi` came from |
+| 2 | `<default device>:/boot/lua/loader.lua` |
+
+and without a script there, nothing changes: the built-in menu runs as it
+always did. A script that will not load — a typo, an unreadable file —
+reports the error and **falls back to the built-in menu**, so a machine with
+a broken menu still offers to boot. One that loads and then fails has
+already run, and does not get a second menu on top of it.
+
+The menu can also be run by hand (`lua fs0:\boot\lua\loader.lua`) or from
+`boot.cfg` (`lua=fs0:\boot\lua\loader.lua`), which is how to have it even
+when a `boot.cfg` with `menu=` entries exists.
+
+### What the menu is made of
+
+It is deliberately small, and all of it is in Lua:
+
+* the entries are `loader.partitions()`, which is what `lspart` lists;
+* what each one boots is `loader.bootcommand(dev)` — the same answer
+  `ps-menu` uses, because it comes from the same function in
+  [src/psmenu.c](../src/psmenu.c). There is one place that knows a FreeBSD
+  partition boots `/boot/kernel/kernel`, and it is not a Lua script;
+* the default entry is chosen in Lua, by `gptboot`'s rule again: `bootme`
+  and `bootonce` first, failing that `bootme`, failing that the first. The
+  built-in menu does the same in C, and both show it the same way, with
+  `->`;
+* booting is `loader.boot(dev)`, which goes through `ps-menu`'s own path, so
+  modules are loaded for MINIX and the GPT write-back happens exactly as it
+  would have.
+
+So the script decides what the menu looks like and what it offers; the
+loader keeps the knowledge of how a system is booted. Rewriting
+`menu.lua` changes the first without touching the second.
 
 ## How Lua builds here at all
 
@@ -133,6 +204,7 @@ defines `_XOPEN_SOURCE`, which is exactly what stops NetBSD's
 | `freebsd/stand/liblua/` | the standalone glue: `luaconf.local.h`, `lstd.c`, and the `float.h`/`math.h`/`locale.h` stand-ins |
 | `src/lua_efiboot.c` | the `lua` command, the `loader` table, the allocator |
 | `src/include/lua/` | the shim headers |
+| `boot/lua/` | the menu scripts, this tree's own |
 
 `make update-lua` re-vendors both from a FreeBSD source tree
 (`tools/update-lua.sh`), as `make update-freebsd-zfs` does for the ZFS
@@ -177,6 +249,15 @@ Under OVMF, with `EFIBOOT_LUA=yes`:
   `7 % 2 = 1`, `2^10 = 1024`;
 * `lua=fs0:\boot\lua\auto.lua` in `boot.cfg`, which ran before the banner
   and saw the disks, including the partition with `bootonce` set;
+* the menu: installed with `make esp`, it ran by itself at the point
+  `ps-menu` would have, drew the four partitions of a test disk with `->` on
+  the one with `bootme bootonce`, counted down and booted it — including
+  `bootonce, clearing bootme` and, when that kernel failed, `marking it
+  bootfailed`. Pressing `2` booted `hd1b` instead; pressing a key that is
+  not a choice returned to the loader's own countdown; a `loader.lua` with a
+  syntax error in it reported the error and the built-in menu ran instead;
+* a script is handed its own path, so `menu.lua` is found beside it whether
+  that is `fs0:\boot\lua\` or `hd0a:/boot/lua/`;
 * `EFIBOOT_LUA=no` (the default) builds a byte-identical `.efi` to the one
   from before Lua existed in this tree — the wiring is all behind
   `#ifdef EFIBOOT_LUA`. Checked by stashing the six wiring changes,
