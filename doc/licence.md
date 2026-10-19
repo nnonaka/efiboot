@@ -2,7 +2,8 @@
 
 What covers what.
 
-Two-clause BSD, in [LICENCE](../LICENCE), for what was written here: the build
+Two-clause BSD (`SPDX-License-Identifier: BSD-2-Clause`), in
+[LICENCE](../LICENCE), for what was written here: the build
 (`Makefile`, `mk/`), the sources in `src/` that are this packaging's own,
 `tools/`, `tests/`, `doc/`, `patches/` and the README.
 

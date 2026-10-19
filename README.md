@@ -130,7 +130,9 @@ for `make qemu`. `make help` prints the current configuration.
 
 ## Licence
 
-Two-clause BSD for what was written here — [LICENCE](LICENCE). The vendored
+Two-clause BSD (`SPDX-License-Identifier: BSD-2-Clause`) for what was written
+here — [LICENCE](LICENCE), which is the licence and nothing else so that it is
+recognised as such. The vendored
 code keeps the licence it came with, which is why the original paths and
 copyright headers are preserved; [doc/licence.md](doc/licence.md) lists
 them, including the CDDL part — FreeBSD's ZFS reader, which is `freebsd/sys/cddl`
