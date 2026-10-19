@@ -162,6 +162,10 @@ the bits so it is clear why.
 
 #### The write-back, which is what makes bootonce mean once
 
+(FreeBSD keeps both halves of this in `gptboot.efi`, a separate ESP program,
+rather than in `loader.efi` —
+[compare-freebsd-loader.md](compare-freebsd-loader.md#the-boot-attributes-are-in-a-different-program).)
+
 Reading the bits is half of `gptboot`; the other half is writing them, and
 without it `bootonce` would mean "boot this until someone clears it". All
 three of `gptboot`'s writes are in [src/gptwrite.c](../src/gptwrite.c):

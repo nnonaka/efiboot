@@ -119,6 +119,7 @@ happens to a `boot.cfg` that still carries one of this loader's own keys.
 | [doc/support-linux.md](doc/support-linux.md) | Linux, initrds, ext4 |
 | [doc/support-minix.md](doc/support-minix.md) | MINIX and multiboot2 |
 | [doc/support-lua.md](doc/support-lua.md) | the Lua interpreter and what scripts can call |
+| [doc/compare-freebsd-loader.md](doc/compare-freebsd-loader.md) | what this does differently from FreeBSD's `loader.efi`, which it borrows a good deal from |
 | [doc/packaging.md](doc/packaging.md) | how this differs from the in-tree build, the vendored code, re-syncing, what has been verified, and the limits |
 | [doc/licence.md](doc/licence.md) | what covers what |
 
