@@ -55,9 +55,9 @@ int	parsebootconf_efiboot(const char *);	/* bootmenu.c, renamed */
 
 /*
  * The keys perform_bootcfg() does not know itself.  This is bootmenu.c's
- * do_bootcfg_command(), which is static there, plus "show-ps-menu"; a key
- * added to the vendored one has to be added here too, which "diff -u
- * sys/stand/efiboot/bootmenu.c" after a make sync will show.
+ * do_bootcfg_command(), which is static there, plus "show-ps-menu" and
+ * "gpt-writeback"; a key added to the vendored one has to be added here too,
+ * which "diff -u sys/stand/efiboot/bootmenu.c" after a make sync will show.
  */
 static void
 bootcfg_do_command(const char *cmd, char *arg)
@@ -72,6 +72,8 @@ bootcfg_do_command(const char *cmd, char *arg)
 #endif
 	else if (strcmp(cmd, "show-ps-menu") == 0)
 		command_showpsmenu(arg);
+	else if (strcmp(cmd, "gpt-writeback") == 0)
+		command_gptwriteback(arg);
 }
 
 static bool

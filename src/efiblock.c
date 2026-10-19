@@ -810,6 +810,18 @@ efi_block_strategy(void *devdata, int rw, daddr_t dblk, size_t size, void *buf, 
 	return 0;
 }
 
+/*
+ * LOCAL: src/gptwrite.c writes GPT sectors, and this cache does not know
+ * about writes.  It is only ever filled while boot.c has readahead on, so
+ * dropping it here costs nothing and cannot hand back a stale GPT.
+ */
+void
+efi_block_readahead_flush(void)
+{
+
+	efi_ra_start = efi_ra_length = 0;
+}
+
 void
 efi_block_set_readahead(bool onoff)
 {

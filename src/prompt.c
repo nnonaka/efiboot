@@ -147,6 +147,7 @@ static const struct boot_command local_commands[] = {
 	{ "lspart",	command_lspart,		"lspart" },
 	{ "ps-menu",	command_psmenu,		"ps-menu [timeout]" },
 	{ "show-ps-menu", command_showpsmenu,	"show-ps-menu [{on|off}]" },
+	{ "gpt-writeback", command_gptwriteback, "gpt-writeback [{on|off}]" },
 	/*
 	 * Shadows boot.c's own entries: command_versionbuild() calls
 	 * command_version() and adds to what it printed.  No c_help, since

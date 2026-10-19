@@ -25,6 +25,10 @@
  * as a boot.cfg line or a command.  See psmenu_auto() at the end of this
  * file and src/bootcfg.c.
  *
+ * Booting an entry that has bootonce writes the GPT back the way gptboot
+ * does -- see psmenu_writeback() below and src/gptwrite.c, and
+ * "gpt-writeback off" to leave disks alone.
+ *
  * What each entry boots:
  *
  *	NetBSD		/netbsd (or /onetbsd)
@@ -67,6 +71,8 @@ struct psmenu_entry {
 	char		label[48];
 	const char	*ostype;
 	uint64_t	attr;		/* bootme/bootonce/bootfailed */
+	struct efi_block_dev	*bdev;	/* for the write-back, src/gptwrite.c */
+	struct efi_block_part	*bpart;
 };
 
 struct psmenu {
@@ -98,6 +104,8 @@ psmenu_collect(struct efi_block_dev *bdev, struct efi_block_part *bpart,
 	part_label(bpart, e->label, sizeof(e->label));
 	e->ostype = ostype;
 	e->attr = part_bootattr(bpart);
+	e->bdev = bdev;
+	e->bpart = bpart;
 }
 
 /*
@@ -228,6 +236,78 @@ psmenu_default(const struct psmenu *menu)
 }
 
 /*
+ * gptboot's write-back, for the entry about to be booted (src/gptwrite.c has
+ * the three steps and what they are for).  Steps 1 and 2:
+ *
+ *	- a bootonce left over from a boot that did not come back becomes
+ *	  bootfailed.  gptboot does this when it reads the table, which for
+ *	  it is the same moment; here it waits until a boot is actually
+ *	  happening, so looking at a menu and walking away writes nothing;
+ *	- the chosen entry's bootme is cleared if it has bootonce, which is
+ *	  what makes the next boot see a bootonce with no bootme and so know
+ *	  that this attempt was made.
+ *
+ * Only the disk being booted from is touched, as gptboot only ever has the
+ * one disk.  Nothing is written for an entry with no bootonce anywhere on
+ * its disk, which is every ordinary installation.
+ */
+static void
+psmenu_writeback(const struct psmenu_entry *e)
+{
+	int nconv;
+
+	if (e->bpart == NULL || e->bpart->type != EFI_BLOCK_PART_GPT ||
+	    !gpt_writeback_enabled())
+		return;
+
+	nconv = gpt_bootonce_conv(e->bdev);
+	if (nconv > 0)
+		printf("ps-menu: hd%u: %d stale bootonce -> bootfailed\n",
+		    e->bdev->index, nconv);
+
+	if ((e->attr & GPT_ENT_ATTR_BOOTONCE) != 0) {
+		printf("ps-menu: %s: bootonce, clearing bootme\n", e->dev);
+		(void)gpt_bootattr_set(e->bpart, 0, GPT_ENT_ATTR_BOOTME);
+	}
+}
+
+/*
+ * Step 3: psmenu_boot() came back, so the kernel was not loaded.  gptboot
+ * calls gptbootfailed() here, which records the attempt instead of letting
+ * it be retried for ever.
+ */
+static void
+psmenu_bootfailed(const struct psmenu_entry *e)
+{
+
+	if (e->bpart == NULL || e->bpart->type != EFI_BLOCK_PART_GPT ||
+	    !gpt_writeback_enabled())
+		return;
+
+	if ((e->attr & GPT_ENT_ATTR_BOOTONCE) == 0)
+		return;
+
+	printf("ps-menu: %s: boot failed, marking it bootfailed\n",
+	    e->dev);
+	(void)gpt_bootattr_set(e->bpart, GPT_ENT_ATTR_BOOTFAILED,
+	    GPT_ENT_ATTR_BOOTONCE | GPT_ENT_ATTR_BOOTME);
+}
+
+/*
+ * Boot an entry, with the write-back around it.  psmenu_boot() returning
+ * means the boot failed; a boot that works never comes back.
+ */
+static void
+psmenu_boot_entry(struct psmenu_entry *e)
+{
+
+	psmenu_writeback(e);
+	psmenu_boot(e);
+	psmenu_bootfailed(e);
+	e->attr = part_bootattr(e->bpart);
+}
+
+/*
  * quiet: say nothing when there is nothing to offer.  That is for the
  * automatic use below, where a machine that boots off the network or has no
  * recognisable system on its disks should just carry on as before.
@@ -253,7 +333,7 @@ psmenu_run(int timeout, bool quiet)
 		/* Nothing to choose: boot it. */
 		printf("ps-menu: %s (%s)\n", menu.entry[0].dev,
 		    menu.entry[0].ostype);
-		psmenu_boot(&menu.entry[0]);
+		psmenu_boot_entry(&menu.entry[0]);
 		return;
 	}
 
@@ -281,7 +361,7 @@ psmenu_run(int timeout, bool quiet)
 		return;
 	}
 
-	psmenu_boot(&menu.entry[choice - 1]);
+	psmenu_boot_entry(&menu.entry[choice - 1]);
 }
 
 void

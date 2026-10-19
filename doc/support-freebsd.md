@@ -160,16 +160,58 @@ ever. That is how a FreeBSD system says "boot this one next time", and it is
 so a disk that asked for a particular partition gets it, and `lspart` shows
 the bits so it is clear why.
 
-What is not here is the write-back half: this loader does not write to a disk
-at all, and neither this one nor the NetBSD loader it came from has ever
-written a GPT. So `bootme` is not cleared before a `bootonce` partition is
-tried and a leftover `bootonce` never becomes `bootfailed` — "boot it once"
-is in practice "boot it until the system itself clears the bit", and an
-installation that hangs will be offered again. Clearing it is a one-liner
-from the running system:
+#### The write-back, which is what makes bootonce mean once
+
+Reading the bits is half of `gptboot`; the other half is writing them, and
+without it `bootonce` would mean "boot this until someone clears it". All
+three of `gptboot`'s writes are in [src/gptwrite.c](../src/gptwrite.c):
+
+| | when | what it writes |
+| --- | --- | --- |
+| 1 | about to boot an entry that has `bootonce` | clears its `bootme`, so a boot that never comes back leaves `bootonce` standing alone |
+| 2 | a boot is starting | a partition with `bootonce` and neither `bootme` nor `bootfailed` was tried and did not come back: clear `bootonce`, set `bootfailed` (`gptbootconv()`) |
+| 3 | the kernel could not be loaded | `bootfailed` set, `bootonce` cleared, there and then (`gptbootfailed()`) |
+
+After a boot that did come up, exactly one partition has `bootonce` and not
+`bootme` — which is how FreeBSD's `/etc/rc.d/gptboot` knows which partition
+it was booted from. It clears the bits, and complains if it finds
+`bootfailed`:
 
 ```
-gpart unset -a bootonce -i 2 vtbd0
+ps-menu: hd1f: bootonce, clearing bootme
+ps-menu: boot hd1f:/boot/kernel/kernel
+```
+
+This is the only thing in this loader that writes to a disk, so it is
+careful about it:
+
+* only the blocks that have to change are written — the one block of the
+  entry array holding the entry and the header block whose two CRCs cover
+  it — in both GPTs, primary and backup;
+* the GPT is verified first, the way `gptboot` verifies it: signature,
+  revision, `hdr_lba_self`, entry size, the header CRC and the entry array
+  CRC. One that does not already check out is left alone, as is a read-only
+  or absent medium. If the entry blocks are written and the header then
+  fails, it says so — the other GPT is still good and `gpart recover`
+  repairs the one that is not;
+* the entry is found by its own GUID, with its type GUID checked too, so a
+  table that changed under this loader cannot have the wrong entry
+  rewritten;
+* `gpt-writeback off` turns it all off, as a command or a `boot.cfg` line.
+  The attributes are still read and shown, nothing is written, and
+  `bootonce` keeps its old meaning.
+
+One difference from `gptboot`: step 2 runs when a boot is actually starting,
+not when the table is read. `gptboot` reads the table only in order to boot,
+so for it these are the same moment; here, looking at the menu and walking
+away to the prompt writes nothing. Only the disk being booted from is
+touched.
+
+Clearing the bits by hand, from the running system:
+
+```
+gpart unset -a bootonce -i 6 vtbd0
+gpart unset -a bootfailed -i 6 vtbd0
 ```
 
 This is the one place where a vendored file had to be replaced rather than

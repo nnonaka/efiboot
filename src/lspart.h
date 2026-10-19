@@ -35,4 +35,12 @@ void		psmenu_auto(void);
 /* src/buildinfo.c */
 void		command_versionbuild(char *);
 
+/* src/gptwrite.c */
+int		gpt_bootattr_set(struct efi_block_part *, uint64_t, uint64_t);
+int		gpt_bootonce_conv(struct efi_block_dev *);
+bool		gpt_writeback_enabled(void);
+void		command_gptwriteback(char *);
+
+void		efi_block_readahead_flush(void);	/* efiblock.c */
+
 #endif /* !_EFIBOOT_LSPART_H */

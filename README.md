@@ -135,11 +135,12 @@ When there is no menu to show — no `boot.cfg` in any of them, or one with no
 `menu=` entries — `ps-menu` runs instead of counting down to `netbsd` on a
 device that may not have one. See below.
 
-Besides upstream's keys, `boot.cfg` here understands `show-ps-menu={on|off}`.
+Besides upstream's keys, `boot.cfg` here understands `show-ps-menu={on|off}`
+and `gpt-writeback={on|off}`.
 
 ## Commands this build adds
 
-Three of its own, plus more in upstream's `version`. `boot.c`'s command table
+Four of its own, plus more in upstream's `version`. `boot.c`'s command table
 is a vendored array that cannot be extended from outside, so
 [src/prompt.c](src/prompt.c) is a copy of the vendored prompt with a second
 table consulted first; `doc/support-netbsd.md` has the detail. An entry there
@@ -151,6 +152,7 @@ rather than replaced.
 | `lspart` | the partitions this loader can boot from, one line each: device name, label, partition type, what was found installed there, and the GPT boot attributes (`bootme`, `bootonce`, `bootfailed` — the bits FreeBSD's `gptboot` selects on; see [support-freebsd.md](doc/support-freebsd.md#the-boot-attributes-as-gptboot-reads-them)). The device column is what `boot` takes, so a line is something that can be typed. ESPs are left out. |
 | `ps-menu [seconds]` | the same partitions as a numbered menu, less the ones nothing here can boot. `RETURN` or the timeout (default 10 s) takes the entry marked `->` — chosen by the GPT boot attributes, by `gptboot`'s rule — a digit takes that one, any other key returns to the prompt. With exactly one candidate there is nothing to choose, so it is booted without a list. |
 | `show-ps-menu [{on\|off}]` | whether `ps-menu` runs by itself when there is no menu to show. Default `on`; `off` restores upstream's countdown through `netbsd`, `netbsd.gz`, `onetbsd` and the rest. With no argument it says which it is. Also a `boot.cfg` key. |
+| `gpt-writeback [{on\|off}]` | whether booting a `bootonce` partition writes the GPT back the way `gptboot` does. Default `on`; `off` leaves every disk untouched. The only thing here that writes to a disk — see [the write-back](doc/support-freebsd.md#the-write-back-which-is-what-makes-bootonce-mean-once). Also a `boot.cfg` key. |
 | `version` (and `ver`) | upstream's output, then what this binary was built from and with — see below. |
 
 What the four added lines of `version` say ([src/buildinfo.c](src/buildinfo.c)):
@@ -197,6 +199,8 @@ src/                     local sources that replace vendored ones
 src/version              this build's version (1.0), which vers.c is made
                          from; see "How this differs" below
 src/buildinfo.c          "version" with the build options added to it
+src/gptwrite.c           writing the GPT boot attributes back (gptboot's
+                         bootonce; the only disk writes in this tree)
 src/bootcfg.c            where boot.cfg is looked for (see above)
 src/lspart.c             the "lspart" and "ps-menu" commands (src/psmenu.c),
                          with src/prompt.c to reach them

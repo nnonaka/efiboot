@@ -139,19 +139,22 @@ installation set `bootme` is offered what it asked for.
 [doc/support-freebsd.md](support-freebsd.md#the-boot-attributes-as-gptboot-reads-them)
 has the bits and the commands that set them.
 
+Booting an entry that has `bootonce` writes the GPT back, as `gptboot` does,
+which is what keeps it from being offered for ever —
+[the write-back](support-freebsd.md#the-write-back-which-is-what-makes-bootonce-mean-once)
+has the three steps, and `gpt-writeback off` turns them off.
+
 Two deliberate differences from `gptboot`, which has to pick one partition
 rather than show a list:
 
 * the entries stay in device order and nothing is hidden, so the numbering
   does not move between boots and the other systems on the disk are still
-  offered; only the default moves.
-* `gptboot` clears `bootme` before trying a `bootonce` partition and turns a
-  leftover `bootonce` into `bootfailed`, which is what keeps a `bootonce`
-  from being retried for ever. This loader does not write to a disk at all,
-  so the bit stays set and "boot it once" is really "boot it until the
-  system clears it": an installation that hangs will be offered again on the
-  next boot. `bootfailed` by itself neither promotes nor demotes an entry —
-  `gptboot`'s own fallback does not look at it either.
+  offered; only the default moves. `bootfailed` by itself neither promotes
+  nor demotes an entry — `gptboot`'s own fallback does not look at it
+  either;
+* the writes happen when a boot is actually starting rather than when the
+  table is read, so showing the menu and leaving it for the prompt changes
+  nothing on disk.
 
 What each entry boots:
 
