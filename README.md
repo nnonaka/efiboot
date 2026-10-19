@@ -54,10 +54,10 @@ with:
 
 ```
 >> NetBSD/amd64 EFI Boot (x64)
->> Revision 1.8 (Mon Oct 19 11:10:18 UTC 2026)
+>> Revision 2.0 (Mon Oct 19 13:24:55 UTC 2026)
 
 > version
-Version         : 1.8 (Mon Oct 19 11:10:18 UTC 2026) (11.0)
+Version         : 2.0 (Mon Oct 19 13:24:55 UTC 2026) (11.0)
 EFI             : 2.70
 Firmware        : Ubuntu distribution of EDK II (rev 0x10000)
 Config path     : fs0:boot.cfg
@@ -71,7 +71,7 @@ gpt-writeback   : on
 ```
 
 The `...` is upstream's own middle — OS indications, ACPI, SMBIOS, GOP —
-which depends on the firmware rather than on this build. `Revision 1.8` is
+which depends on the firmware rather than on this build. `Revision 2.0` is
 this build's version, from [src/version](src/version), and `Base` is the
 upstream revision it was built from; the two numbers are separate because
 what this tree is — the local sources, the systems it boots — has its own
@@ -133,15 +133,16 @@ for `make qemu`. `make help` prints the current configuration.
 Two-clause BSD for what was written here — [LICENCE](LICENCE). The vendored
 code keeps the licence it came with, which is why the original paths and
 copyright headers are preserved; [doc/licence.md](doc/licence.md) lists
-them, including the one CDDL corner (`freebsd/sys/cddl`, linked in only when
-`EFIBOOT_ZFS=yes`).
+them, including the CDDL part — FreeBSD's ZFS reader, which is `freebsd/sys/cddl`
+and a handful of files beside it, linked in only when `EFIBOOT_ZFS=yes`.
 
 ## Where it comes from
 
-* the bootloader and the NetBSD libraries come from
-  `/home/nao/work/netminix/src`, synced 2026-10-18 (efiboot revision 2.16),
-  byte-identical to netminix. Nothing under `sys/` or `common/` is edited —
-  divergence lives in `src/`, and `make sync` re-vendors.
+* the bootloader and the NetBSD libraries come from a netminix source tree,
+  synced 2026-10-18 at efiboot revision 2.16 (`version,v 1.33.2.1`),
+  byte-identical to it. Nothing under `sys/` or `common/` is edited —
+  divergence lives in `src/`, and `make sync` re-vendors from a tree given
+  on the command line or in `$NETMINIX_SRC`.
 * gnu-efi comes from upstream ([ncroxon/gnu-efi]) at 4.0.4, not from netminix
   (which still carries 3.0.14). `make update-gnu-efi` updates it; the local
   changes are in [patches/gnu-efi/](patches/gnu-efi).

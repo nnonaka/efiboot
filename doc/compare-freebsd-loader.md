@@ -6,9 +6,9 @@ boot protocol, `gptboot`'s rule for the GPT boot attributes, the trick that
 makes Lua build without floating point. So it is worth writing down what
 they actually do differently.
 
-Checked on 2026-10-19 against `/home/nao/work/freebsd/freebsd-src` at
-`3720eae2ba39` (2026-10-03), which calls itself FreeBSD 15.1-STABLE, and
-against this tree at revision 1.8. Both move; a line here that matters to
+Checked on 2026-10-19 against a `freebsd-src` checkout at `3720eae2ba39`
+(2026-10-03), which calls itself FreeBSD 15.1-STABLE, and against this tree
+at revision 2.0. Both move; a line here that matters to
 you is worth re-checking in the source named beside it.
 
 ## What loader.efi has and this does not

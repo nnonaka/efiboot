@@ -1,6 +1,6 @@
 This tree's own version, which is what the loader prints as its revision:
 
-	>> NetBSD/amd64 EFI Boot (x64), Revision 1.9 (<date>)
+	>> NetBSD/amd64 EFI Boot (x64), Revision 2.0 (<date>)
 
 NOTE ANY CHANGES YOU MAKE TO THIS BUILD HERE.  The format of this file is
 important -- it is read by sys/conf/newvers_stand.sh, which takes the last
@@ -96,3 +96,14 @@ src/, the systems it can boot -- and not the upstream loader.
 	entry would boot from, which is where loader.conf belongs, and
 	reading one at all needs the new loader.readfile() binding, there
 	being no io library here.
+2.0:	First version published rather than kept here.  No change to the
+	loader: what this marks is that the tree is fit to hand to someone
+	else, which needed the licensing to be right and the provenance to
+	stop naming directories on one machine.  doc/licence.md now lists
+	every CDDL file rather than the one directory most of them are in
+	(five OpenZFS headers and list.c live beside freebsd/sys/cddl, all
+	of them reached only through EFIBOOT_SRCS.zfs, so EFIBOOT_ZFS=no
+	still leaves the lot out), and says which two vendored headers are
+	dual-licensed with the GPL and that neither is compiled.  The
+	version numbering stays the same scheme; 2.0 rather than 1.10
+	because what changed is who the tree is for.
